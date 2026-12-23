@@ -16,6 +16,7 @@ use App\Core\Cryptography\VaultKeyProvider;
 use App\Core\Record\Record;
 use App\Core\Record\Schema;
 use App\Core\Record\VaultRecordReader;
+use App\Core\Storage\BatchVaultStore;
 use App\Core\Storage\VaultStore;
 use Closure;
 use SensitiveParameter;
@@ -26,6 +27,8 @@ use Throwable;
  * Uses one configured payload format for both writing and reading.
  * Callers must leave transaction management to Vault.
  * Callers must obtain the access context from trusted authentication.
+ *
+ * @phpstan-import-type StoredRecord from VaultStore
  */
 final readonly class Vault
 {
@@ -87,13 +90,44 @@ final readonly class Vault
     {
         return $this->run(function () use ($context, $token): Record {
             $this->store->requireOutsideTransaction();
-            $record = $this->findRecord($token);
-            if ($record['revoked_at'] !== null) {
-                throw new VaultException();
-            }
-            $decision = $this->authorize($context, Operation::Resolve, $record['id']);
 
-            return new Record($record, $decision->fields, $this->reader);
+            return $this->authorizeRecord($context, $this->findRecord($token));
+        });
+    }
+
+    /**
+     * Resolve each token with the same authorization and deferred decryption as resolve().
+     * Preserve input order and duplicates. A missing, revoked, or denied record fails the whole call.
+     *
+     * @param list<Token> $tokens
+     * @return list<Record>
+     */
+    public function resolveMany(AccessContext $context, #[SensitiveParameter] array $tokens): array
+    {
+        return $this->run(function () use ($context, $tokens): array {
+            $this->store->requireOutsideTransaction();
+            if ($tokens === []) {
+                return [];
+            }
+
+            $version = $this->keys->activeTokenKeyVersion();
+            $key = $this->keys->tokenKey($version);
+            $hashes = array_map(static fn(#[SensitiveParameter] Token $token): string => $token->lookupHash(
+                $key,
+            ), $tokens);
+            $storedRecords = $this->store instanceof BatchVaultStore
+                ? $this->store->findRecords(array_values(array_unique($hashes)), $version)
+                : null;
+
+            $records = [];
+            foreach ($hashes as $hash) {
+                $record = $storedRecords === null
+                    ? $this->store->findRecord($hash, $version)
+                    : $storedRecords[$hash] ?? throw new VaultException();
+                $records[] = $this->authorizeRecord($context, $record);
+            }
+
+            return $records;
         });
     }
 
@@ -124,12 +158,23 @@ final readonly class Vault
     }
 
     /**
-     * @return array{id: string, revoked_at: ?string, payload: string, key_version: string, format_version: int}
+     * @return StoredRecord
      */
     private function findRecord(#[SensitiveParameter] Token $token): array
     {
         $version = $this->keys->activeTokenKeyVersion();
         return $this->store->findRecord($token->lookupHash($this->keys->tokenKey($version)), $version);
+    }
+
+    /** @param StoredRecord $record */
+    private function authorizeRecord(AccessContext $context, #[SensitiveParameter] array $record): Record
+    {
+        if ($record['revoked_at'] !== null) {
+            throw new VaultException();
+        }
+        $decision = $this->authorize($context, Operation::Resolve, $record['id']);
+
+        return new Record($record, $decision->fields, $this->reader);
     }
 
     private function authorize(AccessContext $context, Operation $operation, ?string $id): AccessDecision

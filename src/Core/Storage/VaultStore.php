@@ -8,7 +8,11 @@ use App\Core\VaultException;
 use Closure;
 use SensitiveParameter;
 
-/** Persists encrypted records for a single registered schema. */
+/**
+ * Persists encrypted records for a single registered schema.
+ *
+ * @phpstan-type StoredRecord array{id: string, revoked_at: ?string, payload: string, key_version: string, format_version: int}
+ */
 interface VaultStore
 {
     public function schemaName(): string;
@@ -31,7 +35,7 @@ interface VaultStore
     ): void;
 
     /**
-     * @return array{id: string, revoked_at: ?string, payload: string, key_version: string, format_version: int}
+     * @return StoredRecord
      * @throws VaultException When the record is missing or invalid.
      */
     public function findRecord(#[SensitiveParameter] string $tokenHash, string $version): array;

@@ -12,8 +12,10 @@ use PDOStatement;
 use SensitiveParameter;
 use Throwable;
 
-/** Uses a dedicated SQLite connection in exception mode for the registered schema. */
-final readonly class SqliteVaultStore implements VaultStore
+/**
+ * Uses a dedicated SQLite connection in exception mode for the registered schema.
+ */
+final readonly class SqliteVaultStore implements BatchVaultStore
 {
     private const int MAX_ENCRYPTION_ATTEMPTS = 16_777_216;
 
@@ -76,31 +78,46 @@ final readonly class SqliteVaultStore implements VaultStore
 
     public function findRecord(#[SensitiveParameter] string $tokenHash, string $version): array
     {
-        $statement = $this->execute(
-            "SELECT t.id, t.revoked_at, p.payload, p.key_version, p.format_version
-             FROM vault_tokens AS t JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
-             WHERE t.token_hash = ? AND t.token_key_version = ? AND t.schema_name = ?",
-            [$tokenHash, $version, $this->schema->name],
-        );
-        $record = $statement->fetch(PDO::FETCH_ASSOC);
-        if (
-            !is_array($record)
-            || !is_string($record['id'])
-            || $record['revoked_at'] !== null && !is_string($record['revoked_at'])
-            || !is_string($record['payload'])
-            || !is_string($record['key_version'])
-            || !is_int($record['format_version'])
-        ) {
-            throw new VaultException();
+        return $this->findRecords([$tokenHash], $version)[$tokenHash] ?? throw new VaultException();
+    }
+
+    public function findRecords(#[SensitiveParameter] array $tokenHashes, string $version): array
+    {
+        $records = [];
+        // Leave room for the version and schema even with SQLite's older 999-parameter default.
+        foreach (array_chunk($tokenHashes, length: 500) as $hashes) {
+            $placeholders = implode(', ', array_fill(start_index: 0, count: count($hashes), value: '?'));
+            $parameters = $hashes;
+            $parameters[] = $version;
+            $parameters[] = $this->schema->name;
+            $statement = $this->execute(
+                "SELECT t.token_hash, t.id, t.revoked_at, p.payload, p.key_version, p.format_version
+                 FROM vault_tokens AS t JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
+                 WHERE t.token_hash IN ({$placeholders}) AND t.token_key_version = ? AND t.schema_name = ?",
+                $parameters,
+            );
+            while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
+                if (
+                    !is_string($row['token_hash'])
+                    || !is_string($row['id'])
+                    || $row['revoked_at'] !== null && !is_string($row['revoked_at'])
+                    || !is_string($row['payload'])
+                    || !is_string($row['key_version'])
+                    || !is_int($row['format_version'])
+                ) {
+                    throw new VaultException();
+                }
+                $records[$row['token_hash']] = [
+                    'id' => $row['id'],
+                    'revoked_at' => $row['revoked_at'],
+                    'payload' => $row['payload'],
+                    'key_version' => $row['key_version'],
+                    'format_version' => $row['format_version'],
+                ];
+            }
         }
 
-        return [
-            'id' => $record['id'],
-            'revoked_at' => $record['revoked_at'],
-            'payload' => $record['payload'],
-            'key_version' => $record['key_version'],
-            'format_version' => $record['format_version'],
-        ];
+        return $records;
     }
 
     public function revoke(string $id): void
