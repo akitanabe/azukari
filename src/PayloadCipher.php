@@ -15,6 +15,11 @@ final class PayloadCipher
     private const string ALGORITHM = 'aes-256-gcm';
     private const int TAG_LENGTH = 16;
 
+    public static function associatedData(string $id, string $schema, string $keyVersion): string
+    {
+        return json_encode(['payload', $id, $schema, self::FORMAT_VERSION, $keyVersion], JSON_THROW_ON_ERROR);
+    }
+
     public static function encrypt(
         #[SensitiveParameter]
         string $plaintext,

@@ -7,7 +7,6 @@ namespace App\Example;
 use App\AccessContext;
 use App\Token;
 use App\Vault;
-use App\VaultException;
 use SensitiveParameter;
 
 final readonly class AddressVault
@@ -19,14 +18,6 @@ final readonly class AddressVault
 
     public function resolve(AccessContext $context, #[SensitiveParameter] Token $token): Address
     {
-        $fields = $this->vault->resolve($context, $token);
-
-        return new Address(
-            postalCode: $fields['postal_code'] ?? throw new VaultException(),
-            prefecture: $fields['prefecture'] ?? throw new VaultException(),
-            city: $fields['city'] ?? throw new VaultException(),
-            street: $fields['street'] ?? throw new VaultException(),
-            building: $fields['building'] ?? throw new VaultException(),
-        );
+        return new Address($this->vault->resolve($context, $token));
     }
 }

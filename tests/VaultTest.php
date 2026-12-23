@@ -23,7 +23,7 @@ function open_vault_database(string $path): PDO
     return $pdo;
 }
 
-function address_vault(PDO $pdo): Vault
+function address_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
 {
     $schema = new Schema(
         'address',
@@ -39,7 +39,7 @@ function address_vault(PDO $pdo): Vault
         ],
     );
 
-    $authorizer = new class implements VaultAuthorizer {
+    $authorizer ??= new class implements VaultAuthorizer {
         public function authorize(AccessRequest $request): AccessDecision
         {
             return match ($request->context->subjectId) {
@@ -111,7 +111,8 @@ it('returns the issued value to an authorized subject across connections', funct
     $result = $otherVault->resolve($this->admin, new Token($token->value));
 
     foreach (sample_address() as $field => $value) {
-        expect($result[$field]->disclosure)->toBe(Disclosure::Full)->and($result[$field]->value)->toBe($value);
+        $resolved = $result->read($field);
+        expect($resolved->disclosure)->toBe(Disclosure::Full)->and($resolved->value)->toBe($value);
     }
 });
 
@@ -139,6 +140,52 @@ it('resolves an address with the field disclosures of the current subject', func
         ->toBeNull();
 });
 
+it('defers payload authentication until reading an address property', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $this->pdo->exec('UPDATE address_vault SET payload = zeroblob(length(payload))');
+
+    $address = new AddressVault($this->vault)->resolve($this->admin, $token);
+
+    expect(fn() => $address->city)->toThrow(VaultException::class);
+});
+
+it('rejects new resolutions after token revocation or erasure', function (string $operation): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $addressVault = new AddressVault(address_vault(open_vault_database($this->path)));
+    $address = $addressVault->resolve($this->admin, $token);
+
+    $this->vault->{$operation}($this->admin, $token);
+
+    expect(fn() => $addressVault->resolve($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($address->city->value)
+        ->toBe('千代田区');
+})->with(['revoke', 'erase']);
+
+it('uses the field permissions decided when each address is resolved', function (): void {
+    $authorizer = new class implements VaultAuthorizer {
+        public Disclosure $city = Disclosure::Full;
+
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return new AccessDecision(true, ['city' => $this->city]);
+        }
+    };
+    $token = $this->vault->issue($this->admin, sample_address());
+    $addressVault = new AddressVault(address_vault($this->pdo, $authorizer));
+    $address = $addressVault->resolve($this->admin, $token);
+
+    $authorizer->city = Disclosure::Denied;
+
+    $city = $addressVault->resolve($this->admin, $token)->city;
+    expect($address->city->value)
+        ->toBe('千代田区')
+        ->and($city->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($city->value)
+        ->toBeNull();
+});
+
 it('rejects invalid data and unauthorized issuance without creating a token', function (): void {
     expect(fn() => $this->vault->issue($this->admin, ['city' => '千代田区']))
         ->toThrow(VaultException::class)
@@ -152,19 +199,19 @@ it('returns only the allowed disclosures and preserves the distinction between d
     $token = $this->vault->issue($this->admin, sample_address());
     $result = $this->vault->resolve(new AccessContext('operator'), $token);
 
-    expect($result['postal_code']->disclosure)
+    expect($result->read('postal_code')->disclosure)
         ->toBe(Disclosure::Masked)
-        ->and($result['postal_code']->value)
+        ->and($result->read('postal_code')->value)
         ->toBe('100-****')
-        ->and($result['city']->value)
+        ->and($result->read('city')->value)
         ->toBe('千代田区')
-        ->and($result['street']->disclosure)
+        ->and($result->read('street')->disclosure)
         ->toBe(Disclosure::Denied)
-        ->and($result['street']->value)
+        ->and($result->read('street')->value)
         ->toBeNull()
-        ->and($result['building']->disclosure)
+        ->and($result->read('building')->disclosure)
         ->toBe(Disclosure::Denied)
-        ->and($this->vault->resolve($this->admin, $token)['building']->disclosure)
+        ->and($this->vault->resolve($this->admin, $token)->read('building')->disclosure)
         ->toBe(Disclosure::Full)
         ->and(fn() => $this->vault->resolve(new AccessContext('stranger'), $token))
         ->toThrow(VaultException::class);
@@ -174,7 +221,8 @@ it('fails closed when stored ciphertext fails authentication', function (): void
     $token = $this->vault->issue($this->admin, sample_address());
     $this->pdo->exec('UPDATE address_vault SET payload = zeroblob(length(payload))');
 
-    expect(fn() => $this->vault->resolve($this->admin, $token))->toThrow(VaultException::class);
+    $record = $this->vault->resolve($this->admin, $token);
+    expect(fn() => $record->read('city'))->toThrow(VaultException::class);
 });
 
 it('authorizes revocation and erasure independently of reads', function (): void {
@@ -185,7 +233,7 @@ it('authorizes revocation and erasure independently of reads', function (): void
         ->toThrow(VaultException::class)
         ->and(fn() => $this->vault->erase($operator, $token))
         ->toThrow(VaultException::class)
-        ->and($this->vault->resolve($operator, $token)['city']->value)
+        ->and($this->vault->resolve($operator, $token)->read('city')->value)
         ->toBe('千代田区');
 });
 
@@ -249,7 +297,7 @@ it('rolls back both issuance and erasure when a storage write fails', function (
 
     expect(fn() => $this->vault->erase($this->admin, $token))
         ->toThrow(VaultException::class)
-        ->and($this->vault->resolve($this->admin, $token)['city']->value)
+        ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
 });
 
@@ -260,6 +308,6 @@ it('rejects issuance after the data key reaches its encryption limit across conn
 
     expect(fn() => $this->vault->issue($this->admin, sample_address()))
         ->toThrow(VaultException::class)
-        ->and($this->vault->resolve($this->admin, $token)['city']->value)
+        ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
 });

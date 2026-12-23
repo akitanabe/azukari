@@ -4,16 +4,33 @@ declare(strict_types=1);
 
 namespace App\Example;
 
+use App\DeferredRecord;
 use App\DisclosureValue;
 
-/** An address projection captured for the subject at resolution time. */
-final readonly class Address
+/** A request-scoped address whose property reads may throw a VaultException. */
+final class Address
 {
+    public DisclosureValue $postalCode {
+        get => $this->record->read('postal_code');
+    }
+
+    public DisclosureValue $prefecture {
+        get => $this->record->read('prefecture');
+    }
+
+    public DisclosureValue $city {
+        get => $this->record->read('city');
+    }
+
+    public DisclosureValue $street {
+        get => $this->record->read('street');
+    }
+
+    public DisclosureValue $building {
+        get => $this->record->read('building');
+    }
+
     public function __construct(
-        public DisclosureValue $postalCode,
-        public DisclosureValue $prefecture,
-        public DisclosureValue $city,
-        public DisclosureValue $street,
-        public DisclosureValue $building,
+        private readonly DeferredRecord $record,
     ) {}
 }
