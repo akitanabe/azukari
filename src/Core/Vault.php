@@ -9,7 +9,9 @@ use App\Core\Authorization\AccessDecision;
 use App\Core\Authorization\AccessRequest;
 use App\Core\Authorization\Operation;
 use App\Core\Authorization\VaultAuthorizer;
+use App\Core\Cryptography\OpenSslPayloadCipher;
 use App\Core\Cryptography\PayloadCipher;
+use App\Core\Cryptography\PayloadContext;
 use App\Core\Cryptography\VaultKeyProvider;
 use App\Core\Record\Record;
 use App\Core\Record\Schema;
@@ -21,24 +23,28 @@ use Throwable;
 
 /**
  * Uses a store configured for the same registered schema.
+ * Uses one configured payload format for both writing and reading.
  * Callers must leave transaction management to Vault.
  * Callers must obtain the access context from trusted authentication.
  */
 final readonly class Vault
 {
     private VaultRecordReader $reader;
+    private PayloadCipher $cipher;
 
     public function __construct(
         private VaultStore $store,
         private Schema $schema,
         private VaultAuthorizer $authorizer,
         private VaultKeyProvider $keys,
+        ?PayloadCipher $cipher = null,
     ) {
         if ($store->schemaName() !== $schema->name) {
             throw new VaultException();
         }
 
-        $this->reader = new VaultRecordReader($schema, $keys);
+        $this->cipher = $cipher ?? new OpenSslPayloadCipher();
+        $this->reader = new VaultRecordReader($schema, $keys, $this->cipher);
     }
 
     /**
@@ -58,18 +64,15 @@ final readonly class Vault
             $tokenHash = $token->lookupHash($this->keys->tokenKey($tokenKeyVersion));
             $keyVersion = $this->keys->activeDataKeyVersion();
             $key = $this->keys->dataKey($keyVersion);
+            $formatVersion = $this->cipher->formatVersion();
+            $payloadContext = new PayloadContext($id, $this->schema->name, $formatVersion, $keyVersion);
             $this->store->reserveEncryptionAttempt($keyVersion);
-            $payload = PayloadCipher::encrypt(
-                $plaintext,
-                $key,
-                random_bytes(PayloadCipher::NONCE_LENGTH),
-                PayloadCipher::associatedData($id, $this->schema->name, $keyVersion),
-            );
+            $payload = $this->cipher->encrypt($plaintext, $key, $payloadContext->associatedData());
 
             $this->store->insert($id, $tokenHash, $tokenKeyVersion, [
                 'bytes' => $payload,
                 'keyVersion' => $keyVersion,
-                'formatVersion' => PayloadCipher::FORMAT_VERSION,
+                'formatVersion' => $formatVersion,
             ]);
 
             return $token;

@@ -7,84 +7,27 @@ namespace App\Core\Cryptography;
 use App\Core\VaultException;
 use SensitiveParameter;
 
-/** @internal */
-final class PayloadCipher
+/** Authenticated encryption of Vault payloads using a 32-byte data key and Vault-supplied associated data. */
+interface PayloadCipher
 {
-    public const int FORMAT_VERSION = 1;
-    public const int NONCE_LENGTH = 12;
+    /** Identifies the persisted ciphertext format. Assign distinct versions to incompatible formats. */
+    public function formatVersion(): int;
 
-    private const string ALGORITHM = 'aes-256-gcm';
-    private const int TAG_LENGTH = 16;
-
-    public static function associatedData(string $id, string $schema, string $keyVersion): string
-    {
-        return json_encode(['payload', $id, $schema, self::FORMAT_VERSION, $keyVersion], JSON_THROW_ON_ERROR);
-    }
-
-    public static function encrypt(
+    /** Returns the complete stored payload, including any metadata required for decryption. */
+    public function encrypt(
         #[SensitiveParameter]
         string $plaintext,
         #[SensitiveParameter]
         string $key,
-        string $nonce,
         string $aad,
-    ): string {
-        self::validateKey($key);
-        if (strlen($nonce) !== self::NONCE_LENGTH) {
-            throw new VaultException();
-        }
+    ): string;
 
-        $ciphertext = openssl_encrypt(
-            $plaintext,
-            self::ALGORITHM,
-            $key,
-            OPENSSL_RAW_DATA,
-            $nonce,
-            $tag,
-            $aad,
-            self::TAG_LENGTH,
-        );
-
-        if ($ciphertext === false || strlen($tag) !== self::TAG_LENGTH) {
-            throw new VaultException();
-        }
-
-        return $nonce . $tag . $ciphertext;
-    }
-
-    public static function decrypt(
+    /** @throws VaultException If the payload cannot be authenticated with the supplied key and associated data. */
+    public function decrypt(
         #[SensitiveParameter]
         string $payload,
         #[SensitiveParameter]
         string $key,
         string $aad,
-    ): string {
-        self::validateKey($key);
-        $headerLength = self::NONCE_LENGTH + self::TAG_LENGTH;
-        if (strlen($payload) <= $headerLength) {
-            throw new VaultException();
-        }
-
-        $plaintext = openssl_decrypt(
-            substr($payload, $headerLength),
-            self::ALGORITHM,
-            $key,
-            OPENSSL_RAW_DATA,
-            substr($payload, offset: 0, length: self::NONCE_LENGTH),
-            substr($payload, self::NONCE_LENGTH, self::TAG_LENGTH),
-            $aad,
-        );
-        if ($plaintext === false) {
-            throw new VaultException();
-        }
-
-        return $plaintext;
-    }
-
-    private static function validateKey(#[SensitiveParameter] string $key): void
-    {
-        if (strlen($key) !== 32) {
-            throw new VaultException();
-        }
-    }
+    ): string;
 }

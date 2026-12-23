@@ -7,6 +7,8 @@ use App\Core\Authorization\AccessDecision;
 use App\Core\Authorization\AccessRequest;
 use App\Core\Authorization\Operation;
 use App\Core\Authorization\VaultAuthorizer;
+use App\Core\Cryptography\OpenSslPayloadCipher;
+use App\Core\Cryptography\PayloadCipher;
 use App\Core\Cryptography\VaultKeyProvider;
 use App\Core\Record\Disclosure;
 use App\Core\Record\Record;
@@ -137,6 +139,46 @@ it('returns the issued value to an authorized subject across connections', funct
         $resolved = $result->read($field);
         expect($resolved->disclosure)->toBe(Disclosure::Full)->and($resolved->value)->toBe($value);
     }
+});
+
+it('issues and resolves records using the configured payload format', function (): void {
+    $cipher = new class implements PayloadCipher {
+        public function formatVersion(): int
+        {
+            return 2;
+        }
+
+        public function encrypt(string $plaintext, string $key, string $aad): string
+        {
+            return new OpenSslPayloadCipher()->encrypt($plaintext, $key, 'test-format:' . $aad);
+        }
+
+        public function decrypt(string $payload, string $key, string $aad): string
+        {
+            return new OpenSslPayloadCipher()->decrypt($payload, $key, 'test-format:' . $aad);
+        }
+    };
+    $schema = AddressVault::schema();
+    $writer = new Vault(
+        new SqliteVaultStore($this->pdo, $schema),
+        $schema,
+        address_authorizer(),
+        address_keys(),
+        $cipher,
+    );
+    $token = $writer->issue($this->admin, sample_address());
+    $reader = AddressVault::create(
+        new SqliteVaultStore(open_vault_database($this->path), $schema),
+        address_authorizer(),
+        address_keys(),
+        $this->admin,
+        $cipher,
+    );
+
+    expect($reader->resolve($token)->city->value)
+        ->toBe('千代田区')
+        ->and(fn() => $this->vault->resolve($this->admin, $token)->read('city'))
+        ->toThrow(VaultException::class);
 });
 
 it('rejects a store configured for a different schema', function (): void {

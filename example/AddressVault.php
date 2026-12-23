@@ -6,6 +6,7 @@ namespace App\Example;
 
 use App\Core\Authorization\AccessContext;
 use App\Core\Authorization\VaultAuthorizer;
+use App\Core\Cryptography\PayloadCipher;
 use App\Core\Cryptography\VaultKeyProvider;
 use App\Core\Record\Schema;
 use App\Core\Storage\VaultStore;
@@ -26,8 +27,9 @@ final readonly class AddressVault
         VaultAuthorizer $authorizer,
         VaultKeyProvider $keys,
         AccessContext $context,
+        ?PayloadCipher $cipher = null,
     ): self {
-        return new self(new Vault($store, self::schema(), $authorizer, $keys), $context);
+        return new self(new Vault($store, self::schema(), $authorizer, $keys, $cipher), $context);
     }
 
     /** Provides the address schema for configuring a store. */
