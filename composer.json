@@ -17,6 +17,7 @@
     },
     "autoload-dev": {
         "psr-4": {
+            "App\\Example\\": "example/",
             "App\\PHPStan\\": "tools/phpstan/"
         }
     },

@@ -6,6 +6,7 @@ use App\AccessContext;
 use App\AccessDecision;
 use App\AccessRequest;
 use App\Disclosure;
+use App\Example\AddressVault;
 use App\Operation;
 use App\Schema;
 use App\Token;
@@ -94,7 +95,7 @@ function sample_address(): array
 beforeEach(function (): void {
     $this->path = tempnam(sys_get_temp_dir(), prefix: 'vault-test-');
     $this->pdo = open_vault_database($this->path);
-    $this->pdo->exec(file_get_contents(__DIR__ . '/../migrations/001_address.sql'));
+    $this->pdo->exec(file_get_contents(__DIR__ . '/../example/migrations/001_address.sql'));
     $this->vault = address_vault($this->pdo);
     $this->admin = new AccessContext('admin');
 });
@@ -112,6 +113,30 @@ it('returns the issued value to an authorized subject across connections', funct
     foreach (sample_address() as $field => $value) {
         expect($result[$field]->disclosure)->toBe(Disclosure::Full)->and($result[$field]->value)->toBe($value);
     }
+});
+
+it('resolves an address with the field disclosures of the current subject', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $addressVault = new AddressVault($this->vault);
+    $address = $addressVault->resolve(new AccessContext('operator'), $token);
+    $fullAddress = $addressVault->resolve($this->admin, $token);
+
+    expect($address->postalCode->disclosure)
+        ->toBe(Disclosure::Masked)
+        ->and($address->postalCode->value)
+        ->toBe('100-****')
+        ->and($address->city->value)
+        ->toBe('千代田区')
+        ->and($address->street->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($address->building->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($fullAddress->prefecture->value)
+        ->toBe('東京都')
+        ->and($fullAddress->building->disclosure)
+        ->toBe(Disclosure::Full)
+        ->and($fullAddress->building->value)
+        ->toBeNull();
 });
 
 it('rejects invalid data and unauthorized issuance without creating a token', function (): void {
