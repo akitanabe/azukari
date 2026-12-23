@@ -10,8 +10,8 @@ use PDOStatement;
 use SensitiveParameter;
 use Throwable;
 
-/** @internal */
-final readonly class SqliteVaultStore
+/** Uses a dedicated SQLite connection in exception mode for the registered schema. */
+final readonly class SqliteVaultStore implements VaultStore
 {
     private const int MAX_ENCRYPTION_ATTEMPTS = 16_777_216;
 
@@ -31,14 +31,18 @@ final readonly class SqliteVaultStore
         $this->payloadTable = $schema->name . '_vault';
     }
 
-    public function requireIdleConnection(): void
+    public function schemaName(): string
+    {
+        return $this->schema->name;
+    }
+
+    public function requireOutsideTransaction(): void
     {
         if ($this->pdo->inTransaction()) {
             throw new VaultException();
         }
     }
 
-    /** @param array{bytes: string, keyVersion: string, formatVersion: int} $payload */
     public function insert(
         string $id,
         #[SensitiveParameter]
@@ -68,7 +72,6 @@ final readonly class SqliteVaultStore
         });
     }
 
-    /** @return array{id: string, revoked_at: ?string, payload: string, key_version: string, format_version: int} */
     public function findRecord(#[SensitiveParameter] string $tokenHash, string $version): array
     {
         $statement = $this->execute(
@@ -106,7 +109,6 @@ final readonly class SqliteVaultStore
         ]);
     }
 
-    /** Called in the same transaction as the authorized record lookup. */
     public function erase(string $id): void
     {
         $this->execute("DELETE FROM {$this->payloadTable} WHERE vault_id = ?", [$id]);
@@ -128,7 +130,6 @@ final readonly class SqliteVaultStore
         }
     }
 
-    /** @param Closure(): void $write */
     public function transaction(Closure $write): void
     {
         $this->pdo->beginTransaction();

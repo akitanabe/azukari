@@ -5,27 +5,28 @@ declare(strict_types=1);
 namespace App;
 
 use Closure;
-use PDO;
 use SensitiveParameter;
 use Throwable;
 
 /**
- * Uses a dedicated SQLite connection in exception mode and a registered schema.
- * The connection must remain outside caller-managed transactions.
+ * Uses a store configured for the same registered schema.
+ * Callers must leave transaction management to Vault.
  * Callers must obtain the access context from trusted authentication.
  */
 final readonly class Vault
 {
-    private SqliteVaultStore $store;
     private VaultRecordReader $reader;
 
     public function __construct(
-        PDO $pdo,
+        private VaultStore $store,
         private Schema $schema,
         private VaultAuthorizer $authorizer,
         private VaultKeyProvider $keys,
     ) {
-        $this->store = new SqliteVaultStore($pdo, $schema);
+        if ($store->schemaName() !== $schema->name) {
+            throw new VaultException();
+        }
+
         $this->reader = new VaultRecordReader($schema, $keys);
     }
 
@@ -37,7 +38,7 @@ final readonly class Vault
     public function issue(AccessContext $context, #[SensitiveParameter] array $value): Token
     {
         return $this->run(function () use ($context, $value): Token {
-            $this->store->requireIdleConnection();
+            $this->store->requireOutsideTransaction();
             $this->authorize($context, Operation::Issue, null);
             $plaintext = json_encode($this->schema->normalize($value), JSON_THROW_ON_ERROR);
             $token = new Token(bin2hex(random_bytes(32)));
@@ -71,7 +72,7 @@ final readonly class Vault
     public function resolve(AccessContext $context, #[SensitiveParameter] Token $token): Record
     {
         return $this->run(function () use ($context, $token): Record {
-            $this->store->requireIdleConnection();
+            $this->store->requireOutsideTransaction();
             $record = $this->findRecord($token);
             if ($record['revoked_at'] !== null) {
                 throw new VaultException();
@@ -86,7 +87,7 @@ final readonly class Vault
     public function revoke(AccessContext $context, #[SensitiveParameter] Token $token): void
     {
         $this->run(function () use ($context, $token): void {
-            $this->store->requireIdleConnection();
+            $this->store->requireOutsideTransaction();
             $this->store->transaction(function () use ($context, $token): void {
                 $id = $this->findRecord($token)['id'];
                 $this->authorize($context, Operation::Revoke, $id);
@@ -99,7 +100,7 @@ final readonly class Vault
     public function erase(AccessContext $context, #[SensitiveParameter] Token $token): void
     {
         $this->run(function () use ($context, $token): void {
-            $this->store->requireIdleConnection();
+            $this->store->requireOutsideTransaction();
             $this->store->transaction(function () use ($context, $token): void {
                 $id = $this->findRecord($token)['id'];
                 $this->authorize($context, Operation::Erase, $id);

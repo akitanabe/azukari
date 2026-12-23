@@ -10,11 +10,13 @@ use App\Example\AddressVault;
 use App\Operation;
 use App\Record;
 use App\Schema;
+use App\SqliteVaultStore;
 use App\Token;
 use App\Vault;
 use App\VaultAuthorizer;
 use App\VaultException;
 use App\VaultKeyProvider;
+use App\VaultStore;
 
 function open_vault_database(string $path): PDO
 {
@@ -25,8 +27,12 @@ function open_vault_database(string $path): PDO
 }
 
 /** @param (Closure(): void)|null $onDataKeyRead */
-function address_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null, ?Closure $onDataKeyRead = null): Vault
-{
+function address_vault(
+    PDO $pdo,
+    ?VaultAuthorizer $authorizer = null,
+    ?Closure $onDataKeyRead = null,
+    ?VaultStore $store = null,
+): Vault {
     $schema = new Schema(
         'address',
         [
@@ -88,7 +94,7 @@ function address_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null, ?Closure $
         }
     };
 
-    return new Vault($pdo, $schema, $authorizer, $keys);
+    return new Vault($store ?? new SqliteVaultStore($pdo, $schema), $schema, $authorizer, $keys);
 }
 
 function sample_address(): array
@@ -125,6 +131,12 @@ it('returns the issued value to an authorized subject across connections', funct
         $resolved = $result->read($field);
         expect($resolved->disclosure)->toBe(Disclosure::Full)->and($resolved->value)->toBe($value);
     }
+});
+
+it('rejects a store configured for a different schema', function (): void {
+    $store = new SqliteVaultStore($this->pdo, new Schema('other', ['city' => false]));
+
+    expect(fn() => address_vault($this->pdo, store: $store))->toThrow(VaultException::class);
 });
 
 it('resolves an address with the field disclosures of the current subject', function (): void {
