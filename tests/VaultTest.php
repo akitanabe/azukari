@@ -23,7 +23,8 @@ function open_vault_database(string $path): PDO
     return $pdo;
 }
 
-function address_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
+/** @param (Closure(): void)|null $onDataKeyRead */
+function address_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null, ?Closure $onDataKeyRead = null): Vault
 {
     $schema = new Schema(
         'address',
@@ -56,7 +57,11 @@ function address_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
         }
     };
 
-    $keys = new class implements VaultKeyProvider {
+    $keys = new class($onDataKeyRead) implements VaultKeyProvider {
+        public function __construct(
+            private readonly ?Closure $onDataKeyRead,
+        ) {}
+
         public function activeTokenKeyVersion(): string
         {
             return 'token-1';
@@ -74,6 +79,10 @@ function address_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
 
         public function dataKey(string $version): string
         {
+            if ($this->onDataKeyRead !== null) {
+                ($this->onDataKeyRead)();
+            }
+
             return str_repeat('d', times: 32);
         }
     };
@@ -149,9 +158,43 @@ it('defers payload authentication until reading an address property', function (
     expect(fn() => $address->city)->toThrow(VaultException::class);
 });
 
+it('reuses the disclosed address fields after the first property read', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $dataKeyReads = 0;
+    $vault = address_vault($this->pdo, onDataKeyRead: static function () use (&$dataKeyReads): void {
+        $dataKeyReads++;
+    });
+    $addressVault = new AddressVault($vault);
+    $address = $addressVault->resolve(new AccessContext('operator'), $token);
+
+    expect($dataKeyReads)
+        ->toBe(0)
+        ->and($address->city->value)
+        ->toBe('千代田区')
+        ->and($dataKeyReads)
+        ->toBe(1)
+        ->and($address->postalCode->value)
+        ->toBe('100-****')
+        ->and($address->street->value)
+        ->toBeNull()
+        ->and($address->city->value)
+        ->toBe('千代田区')
+        ->and($dataKeyReads)
+        ->toBe(1);
+
+    $adminAddress = $addressVault->resolve($this->admin, $token);
+    expect($adminAddress->street->value)
+        ->toBe('千代田1-1')
+        ->and($address->street->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($dataKeyReads)
+        ->toBe(2);
+});
+
 it('rejects serialization of an address bound to the current request', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
     $address = new AddressVault($this->vault)->resolve($this->admin, $token);
+    $address->city;
 
     expect(fn() => serialize($address))->toThrow(VaultException::class);
 });

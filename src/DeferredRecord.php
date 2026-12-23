@@ -7,12 +7,15 @@ namespace App;
 use SensitiveParameter;
 
 /**
- * A request-scoped encrypted record with permissions established at resolution time.
+ * A request-scoped encrypted record that retains the authorized field values after the first read.
  *
  * @phpstan-import-type EncryptedRecord from VaultRecordReader
  */
-final readonly class DeferredRecord
+final class DeferredRecord
 {
+    /** @var array<string, DisclosureValue>|null */
+    private ?array $disclosed = null;
+
     /**
      * @internal Constructed after Vault has authorized the record.
      *
@@ -21,14 +24,16 @@ final readonly class DeferredRecord
      */
     public function __construct(
         #[SensitiveParameter]
-        private array $record,
-        private array $permissions,
-        private VaultRecordReader $reader,
+        private readonly array $record,
+        private readonly array $permissions,
+        private readonly VaultRecordReader $reader,
     ) {}
 
     public function read(string $field): DisclosureValue
     {
-        return $this->reader->read($this->record, $this->permissions, $field);
+        $this->disclosed ??= $this->reader->readAll($this->record, $this->permissions);
+
+        return $this->disclosed[$field] ?? throw new VaultException();
     }
 
     public function __serialize(): never

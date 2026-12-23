@@ -21,8 +21,9 @@ final readonly class VaultRecordReader
     /**
      * @param EncryptedRecord $record
      * @param array<string, Disclosure> $permissions
+     * @return array<string, DisclosureValue>
      */
-    public function read(#[SensitiveParameter] array $record, array $permissions, string $field): DisclosureValue
+    public function readAll(#[SensitiveParameter] array $record, array $permissions): array
     {
         try {
             if ($record['format_version'] !== PayloadCipher::FORMAT_VERSION) {
@@ -35,9 +36,8 @@ final readonly class VaultRecordReader
                 PayloadCipher::associatedData($record['id'], $this->schema->name, $record['key_version']),
             );
             $values = $this->schema->normalize(json_decode($plaintext, associative: true, flags: JSON_THROW_ON_ERROR));
-            $selected = array_intersect_key($values, [$field => true]);
 
-            return $this->schema->disclose($selected, $permissions)[$field] ?? throw new VaultException();
+            return $this->schema->disclose($values, $permissions);
         } catch (Throwable) {
             throw new VaultException();
         }
