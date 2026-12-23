@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Example;
 
-use App\DeferredRecord;
 use App\DisclosureValue;
+use App\Record;
 
 /** A request-scoped address whose property reads may throw a VaultException. */
 final class Address
@@ -31,6 +31,6 @@ final class Address
     }
 
     public function __construct(
-        private readonly DeferredRecord $record,
+        private readonly Record $record,
     ) {}
 }

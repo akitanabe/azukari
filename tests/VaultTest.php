@@ -8,6 +8,7 @@ use App\AccessRequest;
 use App\Disclosure;
 use App\Example\AddressVault;
 use App\Operation;
+use App\Record;
 use App\Schema;
 use App\Token;
 use App\Vault;
@@ -118,6 +119,7 @@ it('returns the issued value to an authorized subject across connections', funct
     $token = $this->vault->issue($this->admin, sample_address());
     $otherVault = address_vault(open_vault_database($this->path));
     $result = $otherVault->resolve($this->admin, new Token($token->value));
+    expect($result)->toBeInstanceOf(Record::class);
 
     foreach (sample_address() as $field => $value) {
         $resolved = $result->read($field);

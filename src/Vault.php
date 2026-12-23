@@ -68,9 +68,9 @@ final readonly class Vault
      * Check the token and authorization now, and defer decryption to a field read.
      * The reader applies the permissions captured here. Keep it within the current request.
      */
-    public function resolve(AccessContext $context, #[SensitiveParameter] Token $token): DeferredRecord
+    public function resolve(AccessContext $context, #[SensitiveParameter] Token $token): Record
     {
-        return $this->run(function () use ($context, $token): DeferredRecord {
+        return $this->run(function () use ($context, $token): Record {
             $this->store->requireIdleConnection();
             $record = $this->findRecord($token);
             if ($record['revoked_at'] !== null) {
@@ -78,7 +78,7 @@ final readonly class Vault
             }
             $decision = $this->authorize($context, Operation::Resolve, $record['id']);
 
-            return new DeferredRecord($record, $decision->fields, $this->reader);
+            return new Record($record, $decision->fields, $this->reader);
         });
     }
 

@@ -11,7 +11,7 @@ use SensitiveParameter;
  *
  * @phpstan-import-type EncryptedRecord from VaultRecordReader
  */
-final class DeferredRecord
+final class Record
 {
     /** @var array<string, DisclosureValue>|null */
     private ?array $disclosed = null;
