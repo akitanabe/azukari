@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App;
+namespace App\Core\Cryptography;
 
+use App\Core\VaultException;
 use SensitiveParameter;
 
 /** @internal */

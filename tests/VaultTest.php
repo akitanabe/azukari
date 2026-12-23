@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-use App\AccessContext;
-use App\AccessDecision;
-use App\AccessRequest;
-use App\Disclosure;
+use App\Core\Authorization\AccessContext;
+use App\Core\Authorization\AccessDecision;
+use App\Core\Authorization\AccessRequest;
+use App\Core\Authorization\Operation;
+use App\Core\Authorization\VaultAuthorizer;
+use App\Core\Cryptography\VaultKeyProvider;
+use App\Core\Record\Disclosure;
+use App\Core\Record\Record;
+use App\Core\Record\Schema;
+use App\Core\Storage\SqliteVaultStore;
+use App\Core\Storage\VaultStore;
+use App\Core\Token;
+use App\Core\Vault;
+use App\Core\VaultException;
 use App\Example\AddressVault;
-use App\Operation;
-use App\Record;
-use App\Schema;
-use App\SqliteVaultStore;
-use App\Token;
-use App\Vault;
-use App\VaultAuthorizer;
-use App\VaultException;
-use App\VaultKeyProvider;
-use App\VaultStore;
 
 function open_vault_database(string $path): PDO
 {

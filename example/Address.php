@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Example;
 
-use App\DisclosureValue;
-use App\Record;
+use App\Core\Record\DisclosureValue;
+use App\Core\Record\Record;
 
 /** A request-scoped address whose property reads may throw a VaultException. */
 final class Address

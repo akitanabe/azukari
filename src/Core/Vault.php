@@ -2,8 +2,19 @@
 
 declare(strict_types=1);
 
-namespace App;
+namespace App\Core;
 
+use App\Core\Authorization\AccessContext;
+use App\Core\Authorization\AccessDecision;
+use App\Core\Authorization\AccessRequest;
+use App\Core\Authorization\Operation;
+use App\Core\Authorization\VaultAuthorizer;
+use App\Core\Cryptography\PayloadCipher;
+use App\Core\Cryptography\VaultKeyProvider;
+use App\Core\Record\Record;
+use App\Core\Record\Schema;
+use App\Core\Record\VaultRecordReader;
+use App\Core\Storage\VaultStore;
 use Closure;
 use SensitiveParameter;
 use Throwable;

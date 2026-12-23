@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App;
+namespace App\Core\Cryptography;
 
 /**
  * Supply distinct 32-byte keys from outside the Vault database.

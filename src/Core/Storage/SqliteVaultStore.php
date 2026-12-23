@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
-namespace App;
+namespace App\Core\Storage;
 
+use App\Core\Record\Schema;
+use App\Core\VaultException;
 use Closure;
 use PDO;
 use PDOStatement;

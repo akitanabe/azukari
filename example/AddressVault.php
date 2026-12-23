@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Example;
 
-use App\AccessContext;
-use App\Token;
-use App\Vault;
+use App\Core\Authorization\AccessContext;
+use App\Core\Token;
+use App\Core\Vault;
 use SensitiveParameter;
 
 final readonly class AddressVault

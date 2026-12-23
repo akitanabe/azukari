@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App;
+namespace App\Core\Authorization;
+
+use App\Core\Record\Disclosure;
 
 final readonly class AccessDecision
 {
