@@ -149,6 +149,13 @@ it('defers payload authentication until reading an address property', function (
     expect(fn() => $address->city)->toThrow(VaultException::class);
 });
 
+it('rejects serialization of an address bound to the current request', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $address = new AddressVault($this->vault)->resolve($this->admin, $token);
+
+    expect(fn() => serialize($address))->toThrow(VaultException::class);
+});
+
 it('rejects new resolutions after token revocation or erasure', function (string $operation): void {
     $token = $this->vault->issue($this->admin, sample_address());
     $addressVault = new AddressVault(address_vault(open_vault_database($this->path)));

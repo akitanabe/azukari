@@ -4,19 +4,42 @@ declare(strict_types=1);
 
 namespace App;
 
-use Closure;
+use SensitiveParameter;
 
-/** A request-scoped reader for an encrypted record. */
+/**
+ * A request-scoped encrypted record with permissions established at resolution time.
+ *
+ * @phpstan-import-type EncryptedRecord from VaultRecordReader
+ */
 final readonly class DeferredRecord
 {
-    /** @param Closure(string): DisclosureValue $read */
+    /**
+     * @internal Constructed after Vault has authorized the record.
+     *
+     * @param EncryptedRecord $record
+     * @param array<string, Disclosure> $permissions
+     */
     public function __construct(
-        private Closure $read,
+        #[SensitiveParameter]
+        private array $record,
+        private array $permissions,
+        private VaultRecordReader $reader,
     ) {}
 
     public function read(string $field): DisclosureValue
     {
-        return ($this->read)($field);
+        return $this->reader->read($this->record, $this->permissions, $field);
+    }
+
+    public function __serialize(): never
+    {
+        throw new VaultException();
+    }
+
+    /** @param array<array-key, mixed> $data */
+    public function __unserialize(#[SensitiveParameter] array $data): never
+    {
+        throw new VaultException();
     }
 
     /** @return array{} */

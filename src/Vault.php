@@ -17,6 +17,7 @@ use Throwable;
 final readonly class Vault
 {
     private SqliteVaultStore $store;
+    private VaultRecordReader $reader;
 
     public function __construct(
         PDO $pdo,
@@ -25,6 +26,7 @@ final readonly class Vault
         private VaultKeyProvider $keys,
     ) {
         $this->store = new SqliteVaultStore($pdo, $schema);
+        $this->reader = new VaultRecordReader($schema, $keys);
     }
 
     /**
@@ -76,15 +78,7 @@ final readonly class Vault
             }
             $decision = $this->authorize($context, Operation::Resolve, $record['id']);
 
-            return new DeferredRecord(fn(string $field): DisclosureValue => $this->run(function () use (
-                $decision,
-                $record,
-                $field,
-            ): DisclosureValue {
-                $values = array_intersect_key($this->decodeRecord($record), [$field => true]);
-
-                return $this->schema->disclose($values, $decision->fields)[$field] ?? throw new VaultException();
-            }));
+            return new DeferredRecord($record, $decision->fields, $this->reader);
         });
     }
 
@@ -133,25 +127,6 @@ final readonly class Vault
         }
 
         return $decision;
-    }
-
-    /**
-     * @param array{id: string, payload: string, key_version: string, format_version: int} $record
-     * @return array<string, string|null>
-     */
-    private function decodeRecord(#[SensitiveParameter] array $record): array
-    {
-        if ($record['format_version'] !== PayloadCipher::FORMAT_VERSION) {
-            throw new VaultException();
-        }
-
-        $plaintext = PayloadCipher::decrypt(
-            $record['payload'],
-            $this->keys->dataKey($record['key_version']),
-            PayloadCipher::associatedData($record['id'], $this->schema->name, $record['key_version']),
-        );
-
-        return $this->schema->normalize(json_decode($plaintext, associative: true, flags: JSON_THROW_ON_ERROR));
     }
 
     /**
