@@ -1,0 +1,240 @@
+<?php
+
+declare(strict_types=1);
+
+use App\AccessContext;
+use App\AccessDecision;
+use App\AccessRequest;
+use App\Disclosure;
+use App\Operation;
+use App\Schema;
+use App\Token;
+use App\Vault;
+use App\VaultAuthorizer;
+use App\VaultException;
+use App\VaultKeyProvider;
+
+function open_vault_database(string $path): PDO
+{
+    $pdo = new PDO('sqlite:' . $path);
+    $pdo->exec('PRAGMA foreign_keys = ON');
+
+    return $pdo;
+}
+
+function address_vault(PDO $pdo): Vault
+{
+    $schema = new Schema(
+        'address',
+        [
+            'postal_code' => false,
+            'prefecture' => false,
+            'city' => false,
+            'street' => false,
+            'building' => true,
+        ],
+        [
+            'postal_code' => static fn(string $value): string => substr($value, offset: 0, length: 3) . '-****',
+        ],
+    );
+
+    $authorizer = new class implements VaultAuthorizer {
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return match ($request->context->subjectId) {
+                'admin' => new AccessDecision(true, array_fill_keys($request->fields, Disclosure::Full)),
+                'operator' => $request->operation === Operation::Resolve
+                    ? new AccessDecision(true, [
+                        'postal_code' => Disclosure::Masked,
+                        'city' => Disclosure::Full,
+                        'street' => Disclosure::Masked,
+                    ])
+                    : new AccessDecision(false),
+                default => new AccessDecision(false),
+            };
+        }
+    };
+
+    $keys = new class implements VaultKeyProvider {
+        public function activeTokenKeyVersion(): string
+        {
+            return 'token-1';
+        }
+
+        public function tokenKey(string $version): string
+        {
+            return str_repeat('t', times: 32);
+        }
+
+        public function activeDataKeyVersion(): string
+        {
+            return 'data-1';
+        }
+
+        public function dataKey(string $version): string
+        {
+            return str_repeat('d', times: 32);
+        }
+    };
+
+    return new Vault($pdo, $schema, $authorizer, $keys);
+}
+
+function sample_address(): array
+{
+    return [
+        'postal_code' => '100-0001',
+        'prefecture' => '東京都',
+        'city' => '千代田区',
+        'street' => '千代田1-1',
+        'building' => null,
+    ];
+}
+
+beforeEach(function (): void {
+    $this->path = tempnam(sys_get_temp_dir(), prefix: 'vault-test-');
+    $this->pdo = open_vault_database($this->path);
+    $this->pdo->exec(file_get_contents(__DIR__ . '/../migrations/001_address.sql'));
+    $this->vault = address_vault($this->pdo);
+    $this->admin = new AccessContext('admin');
+});
+
+afterEach(function (): void {
+    unset($this->vault, $this->pdo);
+    unlink($this->path);
+});
+
+it('returns the issued value to an authorized subject across connections', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $otherVault = address_vault(open_vault_database($this->path));
+    $result = $otherVault->resolve($this->admin, new Token($token->value));
+
+    foreach (sample_address() as $field => $value) {
+        expect($result[$field]->disclosure)->toBe(Disclosure::Full)->and($result[$field]->value)->toBe($value);
+    }
+});
+
+it('rejects invalid data and unauthorized issuance without creating a token', function (): void {
+    expect(fn() => $this->vault->issue($this->admin, ['city' => '千代田区']))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $this->vault->issue(new AccessContext('operator'), sample_address()))
+        ->toThrow(VaultException::class)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
+        ->toBe(0);
+});
+
+it('returns only the allowed disclosures and preserves the distinction between denied and null', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $result = $this->vault->resolve(new AccessContext('operator'), $token);
+
+    expect($result['postal_code']->disclosure)
+        ->toBe(Disclosure::Masked)
+        ->and($result['postal_code']->value)
+        ->toBe('100-****')
+        ->and($result['city']->value)
+        ->toBe('千代田区')
+        ->and($result['street']->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($result['street']->value)
+        ->toBeNull()
+        ->and($result['building']->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($this->vault->resolve($this->admin, $token)['building']->disclosure)
+        ->toBe(Disclosure::Full)
+        ->and(fn() => $this->vault->resolve(new AccessContext('stranger'), $token))
+        ->toThrow(VaultException::class);
+});
+
+it('fails closed when stored ciphertext fails authentication', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $this->pdo->exec('UPDATE address_vault SET payload = zeroblob(length(payload))');
+
+    expect(fn() => $this->vault->resolve($this->admin, $token))->toThrow(VaultException::class);
+});
+
+it('authorizes revocation and erasure independently of reads', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $operator = new AccessContext('operator');
+
+    expect(fn() => $this->vault->revoke($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $this->vault->erase($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and($this->vault->resolve($operator, $token)['city']->value)
+        ->toBe('千代田区');
+});
+
+it('makes revocation visible to the next read and allows erasing a revoked token', function (): void {
+    $this->pdo->exec('PRAGMA journal_mode = WAL');
+    $token = $this->vault->issue($this->admin, sample_address());
+    $otherVault = address_vault(open_vault_database($this->path));
+    $otherVault->resolve($this->admin, $token);
+
+    $this->vault->revoke($this->admin, $token);
+    $this->vault->revoke($this->admin, $token);
+
+    expect(fn() => $otherVault->resolve($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
+        ->toBe(1);
+
+    $this->vault->erase($this->admin, $token);
+
+    expect(fn() => $otherVault->resolve($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
+        ->toBe(0)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
+        ->toBe(0);
+});
+
+it('rejects a read that would reuse a caller transaction snapshot from before revocation', function (): void {
+    $this->pdo->exec('PRAGMA journal_mode = WAL');
+    $token = $this->vault->issue($this->admin, sample_address());
+    $reader = open_vault_database($this->path);
+    $otherVault = address_vault($reader);
+    $reader->beginTransaction();
+    $reader->query('SELECT id FROM vault_tokens')->fetchColumn();
+
+    $this->vault->revoke($this->admin, $token);
+
+    expect(fn() => $otherVault->resolve($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($reader->inTransaction())
+        ->toBeTrue();
+
+    $reader->rollBack();
+});
+
+it('rolls back both issuance and erasure when a storage write fails', function (): void {
+    $this->pdo->exec(
+        "CREATE TRIGGER reject_payload BEFORE INSERT ON address_vault BEGIN SELECT RAISE(ABORT, 'test'); END",
+    );
+
+    expect(fn() => $this->vault->issue($this->admin, sample_address()))
+        ->toThrow(VaultException::class)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
+        ->toBe(0);
+
+    $this->pdo->exec('DROP TRIGGER reject_payload');
+    $token = $this->vault->issue($this->admin, sample_address());
+    $this->pdo->exec(
+        "CREATE TRIGGER reject_erase BEFORE DELETE ON vault_tokens BEGIN SELECT RAISE(ABORT, 'test'); END",
+    );
+
+    expect(fn() => $this->vault->erase($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($this->vault->resolve($this->admin, $token)['city']->value)
+        ->toBe('千代田区');
+});
+
+it('rejects issuance after the data key reaches its encryption limit across connections', function (): void {
+    $this->pdo->exec("INSERT INTO vault_encryption_usage (key_version, attempts) VALUES ('data-1', 16777215)");
+    $otherVault = address_vault(open_vault_database($this->path));
+    $token = $otherVault->issue($this->admin, sample_address());
+
+    expect(fn() => $this->vault->issue($this->admin, sample_address()))
+        ->toThrow(VaultException::class)
+        ->and($this->vault->resolve($this->admin, $token)['city']->value)
+        ->toBe('千代田区');
+});
