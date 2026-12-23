@@ -11,6 +11,7 @@ use App\Core\Cryptography\VaultKeyProvider;
 use App\Core\Record\Disclosure;
 use App\Core\Record\Record;
 use App\Core\Record\Schema;
+use App\Core\Record\ValueState;
 use App\Core\Storage\SqliteVaultStore;
 use App\Core\Storage\VaultStore;
 use App\Core\Token;
@@ -275,6 +276,8 @@ it('returns only the allowed disclosures and preserves the distinction between d
         ->toBe('千代田区')
         ->and($result->read('street')->disclosure)
         ->toBe(Disclosure::Denied)
+        ->and($result->read('street')->state)
+        ->toBe(ValueState::Unavailable)
         ->and($result->read('street')->value)
         ->toBeNull()
         ->and($result->read('building')->disclosure)
@@ -282,6 +285,57 @@ it('returns only the allowed disclosures and preserves the distinction between d
         ->and($this->vault->resolve($this->admin, $token)->read('building')->disclosure)
         ->toBe(Disclosure::Full)
         ->and(fn() => $this->vault->resolve(new AccessContext('stranger'), $token))
+        ->toThrow(VaultException::class);
+});
+
+it('distinguishes missing fields from stored nulls without revealing denied fields', function (): void {
+    $oldSchema = new Schema('address', ['prefecture' => false, 'city' => false, 'street' => false]);
+    $oldVault = new Vault(
+        new SqliteVaultStore($this->pdo, $oldSchema),
+        $oldSchema,
+        address_authorizer(),
+        address_keys(),
+    );
+    $oldData = array_diff_key(sample_address(), ['building' => true, 'postal_code' => true]);
+    $oldToken = $oldVault->issue($this->admin, $oldData);
+    $currentToken = $this->vault->issue($this->admin, sample_address());
+
+    $admin = address_vault_for($this->pdo, $this->admin);
+    $oldAddress = $admin->resolve($oldToken);
+    $currentAddress = $admin->resolve($currentToken);
+    expect($oldAddress->city->value)
+        ->toBe('千代田区')
+        ->and($oldAddress->building->disclosure)
+        ->toBe(Disclosure::Full)
+        ->and($oldAddress->building->state)
+        ->toBe(ValueState::Missing)
+        ->and($oldAddress->building->value)
+        ->toBeNull()
+        ->and($currentAddress->building->state)
+        ->toBe(ValueState::Present)
+        ->and($currentAddress->building->value)
+        ->toBeNull();
+
+    $operator = address_vault_for($this->pdo, new AccessContext('operator'));
+    $oldDisclosure = $operator->resolve($oldToken);
+    $currentDisclosure = $operator->resolve($currentToken);
+    expect($oldDisclosure->postalCode->disclosure)
+        ->toBe(Disclosure::Masked)
+        ->and($oldDisclosure->postalCode->state)
+        ->toBe(ValueState::Missing)
+        ->and($oldDisclosure->postalCode->value)
+        ->toBeNull()
+        ->and($currentDisclosure->postalCode->state)
+        ->toBe(ValueState::Present)
+        ->and($oldDisclosure->building->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($oldDisclosure->building->state)
+        ->toBe(ValueState::Unavailable)
+        ->and($oldDisclosure->building->value)
+        ->toBeNull()
+        ->and($oldDisclosure->building)
+        ->toEqual($currentDisclosure->building)
+        ->and(fn() => $this->vault->issue($this->admin, $oldData))
         ->toThrow(VaultException::class);
 });
 

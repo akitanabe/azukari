@@ -33,16 +33,26 @@ final readonly class Schema
     /** @return array<string, string|null> */
     public function normalize(#[SensitiveParameter] mixed $input): array
     {
-        if (!is_array($input) || count($input) !== count($this->nullable)) {
+        if (!is_array($input)) {
             throw new VaultException();
         }
 
-        $result = [];
-        foreach ($this->nullable as $field => $nullable) {
-            if (!array_key_exists($field, $input)) {
-                throw new VaultException();
-            }
+        $result = $this->normalizeKnownFields($input);
+        if (count($result) !== count($this->nullable)) {
+            throw new VaultException();
+        }
 
+        return $result;
+    }
+
+    /**
+     * @param array<array-key, mixed> $input
+     * @return array<string, string|null>
+     */
+    private function normalizeKnownFields(#[SensitiveParameter] array $input): array
+    {
+        $result = [];
+        foreach (array_intersect_key($this->nullable, $input) as $field => $nullable) {
             $value = $input[$field];
             if (!is_string($value) && !($nullable && $value === null)) {
                 throw new VaultException();
@@ -51,25 +61,34 @@ final readonly class Schema
             $result[$field] = $value;
         }
 
+        if (count($result) !== count($input)) {
+            throw new VaultException();
+        }
+
         return $result;
     }
 
     /**
-     * @param array<string, string|null> $payload
+     * Read every current field, including fields absent from older records.
+     *
+     * @param array<array-key, mixed> $payload
      * @param array<string, Disclosure> $permissions
      * @return array<string, DisclosureValue>
      */
     public function disclose(#[SensitiveParameter] array $payload, array $permissions): array
     {
+        $values = $this->normalizeKnownFields($payload);
         $result = [];
-        foreach ($payload as $field => $value) {
+        foreach ($this->fields() as $field) {
+            $value = $values[$field] ?? null;
+            $state = array_key_exists($field, $values) ? ValueState::Present : ValueState::Missing;
             $mask = $this->masks[$field] ?? null;
             $result[$field] = match ($permissions[$field] ?? Disclosure::Denied) {
-                Disclosure::Full => new DisclosureValue(Disclosure::Full, $value),
+                Disclosure::Full => new DisclosureValue(Disclosure::Full, $state, $value),
                 Disclosure::Masked => $mask === null
-                    ? new DisclosureValue(Disclosure::Denied)
-                    : new DisclosureValue(Disclosure::Masked, $value === null ? null : $mask($value)),
-                Disclosure::Denied => new DisclosureValue(Disclosure::Denied),
+                    ? new DisclosureValue(Disclosure::Denied, ValueState::Unavailable)
+                    : new DisclosureValue(Disclosure::Masked, $state, $value === null ? null : $mask($value)),
+                Disclosure::Denied => new DisclosureValue(Disclosure::Denied, ValueState::Unavailable),
             };
         }
 

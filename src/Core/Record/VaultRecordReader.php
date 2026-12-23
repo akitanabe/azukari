@@ -8,6 +8,7 @@ use App\Core\Cryptography\PayloadCipher;
 use App\Core\Cryptography\VaultKeyProvider;
 use App\Core\VaultException;
 use SensitiveParameter;
+use stdClass;
 use Throwable;
 
 /**
@@ -38,9 +39,12 @@ final readonly class VaultRecordReader
                 $this->keys->dataKey($record['key_version']),
                 PayloadCipher::associatedData($record['id'], $this->schema->name, $record['key_version']),
             );
-            $values = $this->schema->normalize(json_decode($plaintext, associative: true, flags: JSON_THROW_ON_ERROR));
+            $values = json_decode($plaintext, associative: false, flags: JSON_THROW_ON_ERROR);
+            if (!$values instanceof stdClass) {
+                throw new VaultException();
+            }
 
-            return $this->schema->disclose($values, $permissions);
+            return $this->schema->disclose((array) $values, $permissions);
         } catch (Throwable) {
             throw new VaultException();
         }
