@@ -26,28 +26,16 @@ function open_vault_database(string $path): PDO
     return $pdo;
 }
 
-/** @param (Closure(): void)|null $onDataKeyRead */
-function address_vault(
-    PDO $pdo,
-    ?VaultAuthorizer $authorizer = null,
-    ?Closure $onDataKeyRead = null,
-    ?VaultStore $store = null,
-): Vault {
-    $schema = new Schema(
-        'address',
-        [
-            'postal_code' => false,
-            'prefecture' => false,
-            'city' => false,
-            'street' => false,
-            'building' => true,
-        ],
-        [
-            'postal_code' => static fn(string $value): string => substr($value, offset: 0, length: 3) . '-****',
-        ],
-    );
+function address_vault(PDO $pdo, ?VaultStore $store = null): Vault
+{
+    $schema = AddressVault::schema();
 
-    $authorizer ??= new class implements VaultAuthorizer {
+    return new Vault($store ?? new SqliteVaultStore($pdo, $schema), $schema, address_authorizer(), address_keys());
+}
+
+function address_authorizer(): VaultAuthorizer
+{
+    return new class implements VaultAuthorizer {
         public function authorize(AccessRequest $request): AccessDecision
         {
             return match ($request->context->subjectId) {
@@ -63,8 +51,12 @@ function address_vault(
             };
         }
     };
+}
 
-    $keys = new class($onDataKeyRead) implements VaultKeyProvider {
+/** @param (Closure(): void)|null $onDataKeyRead */
+function address_keys(?Closure $onDataKeyRead = null): VaultKeyProvider
+{
+    return new class($onDataKeyRead) implements VaultKeyProvider {
         public function __construct(
             private readonly ?Closure $onDataKeyRead,
         ) {}
@@ -93,8 +85,21 @@ function address_vault(
             return str_repeat('d', times: 32);
         }
     };
+}
 
-    return new Vault($store ?? new SqliteVaultStore($pdo, $schema), $schema, $authorizer, $keys);
+/** @param (Closure(): void)|null $onDataKeyRead */
+function address_vault_for(
+    PDO $pdo,
+    AccessContext $context,
+    ?VaultAuthorizer $authorizer = null,
+    ?Closure $onDataKeyRead = null,
+): AddressVault {
+    return AddressVault::create(
+        store: new SqliteVaultStore($pdo, AddressVault::schema()),
+        authorizer: $authorizer ?? address_authorizer(),
+        keys: address_keys($onDataKeyRead),
+        context: $context,
+    );
 }
 
 function sample_address(): array
@@ -139,11 +144,10 @@ it('rejects a store configured for a different schema', function (): void {
     expect(fn() => address_vault($this->pdo, store: $store))->toThrow(VaultException::class);
 });
 
-it('resolves an address with the field disclosures of the current subject', function (): void {
+it('resolves an address with the field disclosures of the subject bound at creation', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
-    $addressVault = new AddressVault($this->vault);
-    $address = $addressVault->resolve(new AccessContext('operator'), $token);
-    $fullAddress = $addressVault->resolve($this->admin, $token);
+    $address = address_vault_for($this->pdo, new AccessContext('operator'))->resolve($token);
+    $fullAddress = address_vault_for($this->pdo, $this->admin)->resolve($token);
 
     expect($address->postalCode->disclosure)
         ->toBe(Disclosure::Masked)
@@ -167,7 +171,7 @@ it('defers payload authentication until reading an address property', function (
     $token = $this->vault->issue($this->admin, sample_address());
     $this->pdo->exec('UPDATE address_vault SET payload = zeroblob(length(payload))');
 
-    $address = new AddressVault($this->vault)->resolve($this->admin, $token);
+    $address = address_vault_for($this->pdo, $this->admin)->resolve($token);
 
     expect(fn() => $address->city)->toThrow(VaultException::class);
 });
@@ -175,11 +179,11 @@ it('defers payload authentication until reading an address property', function (
 it('reuses the disclosed address fields after the first property read', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
     $dataKeyReads = 0;
-    $vault = address_vault($this->pdo, onDataKeyRead: static function () use (&$dataKeyReads): void {
+    $onDataKeyRead = static function () use (&$dataKeyReads): void {
         $dataKeyReads++;
-    });
-    $addressVault = new AddressVault($vault);
-    $address = $addressVault->resolve(new AccessContext('operator'), $token);
+    };
+    $addressVault = address_vault_for($this->pdo, new AccessContext('operator'), onDataKeyRead: $onDataKeyRead);
+    $address = $addressVault->resolve($token);
 
     expect($dataKeyReads)
         ->toBe(0)
@@ -196,7 +200,7 @@ it('reuses the disclosed address fields after the first property read', function
         ->and($dataKeyReads)
         ->toBe(1);
 
-    $adminAddress = $addressVault->resolve($this->admin, $token);
+    $adminAddress = address_vault_for($this->pdo, $this->admin, onDataKeyRead: $onDataKeyRead)->resolve($token);
     expect($adminAddress->street->value)
         ->toBe('千代田1-1')
         ->and($address->street->disclosure)
@@ -207,7 +211,7 @@ it('reuses the disclosed address fields after the first property read', function
 
 it('rejects serialization of an address bound to the current request', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
-    $address = new AddressVault($this->vault)->resolve($this->admin, $token);
+    $address = address_vault_for($this->pdo, $this->admin)->resolve($token);
     $address->city;
 
     expect(fn() => serialize($address))->toThrow(VaultException::class);
@@ -215,12 +219,12 @@ it('rejects serialization of an address bound to the current request', function 
 
 it('rejects new resolutions after token revocation or erasure', function (string $operation): void {
     $token = $this->vault->issue($this->admin, sample_address());
-    $addressVault = new AddressVault(address_vault(open_vault_database($this->path)));
-    $address = $addressVault->resolve($this->admin, $token);
+    $addressVault = address_vault_for(open_vault_database($this->path), $this->admin);
+    $address = $addressVault->resolve($token);
 
     $this->vault->{$operation}($this->admin, $token);
 
-    expect(fn() => $addressVault->resolve($this->admin, $token))
+    expect(fn() => $addressVault->resolve($token))
         ->toThrow(VaultException::class)
         ->and($address->city->value)
         ->toBe('千代田区');
@@ -236,12 +240,12 @@ it('uses the field permissions decided when each address is resolved', function 
         }
     };
     $token = $this->vault->issue($this->admin, sample_address());
-    $addressVault = new AddressVault(address_vault($this->pdo, $authorizer));
-    $address = $addressVault->resolve($this->admin, $token);
+    $addressVault = address_vault_for($this->pdo, $this->admin, $authorizer);
+    $address = $addressVault->resolve($token);
 
     $authorizer->city = Disclosure::Denied;
 
-    $city = $addressVault->resolve($this->admin, $token)->city;
+    $city = $addressVault->resolve($token)->city;
     expect($address->city->value)
         ->toBe('千代田区')
         ->and($city->disclosure)
