@@ -6,7 +6,16 @@ Azukari は、**機密情報**を業務データと分けて保管し、項目�
 
 契約条件、社内の財務情報、個人情報など、扱うデータに応じてスキーマと認可ポリシーを定義できます。Azukari はレコードごとに暗号化して保存し、参照する人やサービスに応じて、各項目を全開示・マスク・非開示のいずれかで返します。
 
-汎用の **Raw API** を直接使うことも、業務モデルに合わせて **Typed Vault** を作ることもできます。
+## 4つの責務
+
+| 構成要素 | 責務 |
+|---|---|
+| [Vault](src/Core/Vault.php) | トークンの発行・参照・失効・消去を担う。発行時には、設定された検索索引をレコードと一緒に保存する。 |
+| [VaultSearch](src/Core/VaultSearch.php) | 索引を設定した項目の検索条件からレコードを見つける。検索権限を確認して候補を照合し、参照が許可された結果を `Record` で返す。 |
+| TypedVault | リクエストの `AccessContext` を束縛し、`resolve()` や `findByPostalCode()` といった業務向けの操作を提供する。 |
+| VaultDTO | `Record` の項目を業務上の名前で公開し、`DisclosureValue` を通じて値と開示状態を伝える。 |
+
+ライブラリは汎用 API として `Vault` と `VaultSearch` を提供します。TypedVault と VaultDTO はアプリケーション側で定義します。
 
 ## SQLite で試す
 
@@ -111,39 +120,42 @@ echo $record->read('price')->disclosure->name, PHP_EOL;  // Denied
 
 各項目の戻り値は [DisclosureValue](src/Core/Record/DisclosureValue.php) です。`value` が `null` の場合は、`disclosure` と `state` を確認すると、値が未設定なのか、旧データに項目がないのか、項目の存在自体が非開示なのかを区別できます。
 
-## 業務モデルへの組み込み
-
-**Typed Vault** は認証済みの利用者のコンテキストを保持し、業務に即した操作を提供します。**Vault DTO** は業務上の名前でプロパティを公開し、値の読み出しを `Record` に委ねます。ラッパーを経由しても、直接呼び出しても、Raw API が同じ認可ポリシーを適用します。
-
-別の題材として、住所を扱う [AddressVault](example/AddressVault.php) と [Address](example/Address.php) の実装例があります。Vault DTO をドメインモデルの一部として保持することも、開示された項目から独自の Value Object を作ることもできます。共通の基底クラスを継承する必要はありません。
-
-取得したレコードとそれを保持するオブジェクトは、そのリクエストやジョブの中で使います。プロパティの読み出し時に復号が失敗すると、`VaultException` が発生することがあります。
-
-## 操作の使い分け
+## Vault でトークンを扱う
 
 | メソッド | 動作 |
 |---|---|
-| `issue()` | 発行後に内容を変更できないレコードを暗号化して保存し、トークンを返す。 |
-| `resolve()` | 既知のトークンでレコードを特定し、参照権限を確認して返す。 |
-| `resolveMany()` | 入力順と重複を維持して一括取得する。存在しない、失効済み、または参照を拒否されたレコードが1件でもあれば呼び出し全体が失敗する。 |
-| `VaultSearch::searchExact()` | トークンを知らなくても、索引を設定した項目の完全一致で、権限のあるレコードを検索できる。 |
+| `issue()` | 発行後に内容を変更できないレコードを暗号化して保存し、トークンを返す。索引が設定されていれば同時に保存する。 |
+| `resolve()` | トークンでレコードを特定し、参照権限を確認して `Record` を返す。 |
+| `resolveMany()` | 入力順と重複を維持して一括参照する。存在しない、失効済み、または参照を拒否されたレコードが1件でもあれば呼び出し全体が失敗する。 |
 | `revoke()` | レコードを残したまま、以降の参照と検索の対象から外す。 |
 | `erase()` | 稼働中の DB からトークン、暗号化された本体、索引を消去する。失効済みのレコードも消去できる。 |
 
-### ブラインドインデックスによる完全一致検索
+## VaultSearch で条件からレコードを探す
+
+`VaultSearch::searchExact()` は、ブラインドインデックスを設定した文字列項目を完全一致で検索し、参照が許可された一致結果を `Record` のリストで返します。
 
 検索は必要な項目だけに設定します。検索を有効にするには、追加のマイグレーション 002 を適用します。すべての書き込み元で [Schema](src/Core/Record/Schema.php) のコンストラクターに `blindIndexes: ['reference']` を指定し、[BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) から検索専用の同じ32バイト鍵を供給します。
 
-発行側の `Vault` と同じ索引付きスキーマ、ストア設定、鍵、暗号化形式を使います。`Vault::issue()` はレコードと一緒に索引を保存します。
+検索側には、発行側の `Vault` と同じ索引付きスキーマ、ストア設定、鍵、暗号化形式を指定します。
 
 ```php
 $search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
-$records = $search->searchExact($context, 'reference', 'CTR-2026-1234');
+$records = $search->searchExact($support, 'reference', 'CTR-2026-1234');
 ```
 
-デモでは検索権限を付与していません。[認可ポリシー](src/Core/Authorization/VaultAuthorizer.php) では、`Operation::Search` で検索対象の項目に `Disclosure::Full` を許可します。最初にスキーマ単位（レコード ID は `null`）、続いて候補ごとに確認します。結果の各項目をどこまで開示するかは `Operation::Resolve` で別途決めます。Azukari は許可された候補を復号し、検索値と完全に一致することを確認してから返します。
+デモでは検索権限を付与していません。[認可ポリシー](src/Core/Authorization/VaultAuthorizer.php) では、`Operation::Search` で検索対象の項目に `Disclosure::Full` を許可します。最初にスキーマ単位（レコード ID は `null`）、続いて候補ごとに確認します。`Operation::Resolve` では、候補を参照できるかと、各項目をどこまで開示するかを判定します。`VaultSearch` は両方の認可を通過した候補を復号し、検索値と完全に一致することを確認してから返します。
 
 同じ項目の同じ値には同じタグが付くため、DB から値の出現頻度が分かります。この点を考慮して索引を付ける項目を選んでください。タグは新規発行時に作られます。索引の追加や検索鍵の変更時には、既存データのタグを別途再構築する必要があります。自動での再構築には対応していません。
+
+## TypedVault と VaultDTO を業務モデルに組み込む
+
+住所の例では、TypedVault にあたる [AddressVault](example/AddressVault.php) が、生成時にリクエストの `AccessContext` を受け取ります。呼び出し側が `resolve($token)` を呼ぶと、`AddressVault` は保持しているコンテキストを `Vault::resolve()` に渡し、結果の `Record` を VaultDTO にあたる [Address](example/Address.php) で包んで返します。`Address` の `postalCode` プロパティは、`Record` の `postal_code` を読み、`DisclosureValue` を返します。
+
+郵便番号検索を組み込む場合は、TypedVault に `findByPostalCode()` を定義します。保持しているコンテキストと郵便番号を `VaultSearch::searchExact()` に渡し、結果の各 `Record` を `Address` に変換します。
+
+VaultDTO はドメインモデルの一部として保持したり、開示された項目を独自の Value Object に変換するために使ったりできます。TypedVault と VaultDTO に共通の基底クラスは不要です。
+
+取得したレコードとそれを保持するオブジェクトは、そのリクエストやジョブの中で使います。プロパティの読み出し時に復号が失敗すると、`VaultException` が発生することがあります。
 
 ## ストレージと設定
 
@@ -155,7 +167,7 @@ PDO ストアはスキーマごとに `<スキーマ名>_vault` という本体�
 | MySQL（`pdo_mysql`） | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) |
 
 - 例外モードの専用 PDO 接続を使用します。トランザクションは Azukari が管理します。MySQL では自動コミットと厳格 SQL モードを有効にします。
-- `AccessContext` は信頼できる認証結果から作成します。認可ポリシー、スキーマ、鍵はアプリケーションが用意します。Raw API と Typed Vault のどちらから呼び出しても同じ開示ルールが適用されます。
+- `AccessContext` は信頼できる認証結果から作成します。認可ポリシー、スキーマ、鍵はアプリケーションが用意します。TypedVault は認可の判定を `Vault` と `VaultSearch` に委ねます。
 - [既定の暗号化処理](src/Core/Cryptography/OpenSslPayloadCipher.php) は AES-256-GCM を使用します。デモでは実行ごとに鍵を生成しますが、データを永続化する場合はトークン用と本体用に別々の32バイト鍵を用意し、Vault の DB の外で保管してください。鍵のバージョン管理や DB 復元時の注意点は[鍵プロバイダーの契約](src/Core/Cryptography/VaultKeyProvider.php)を参照してください。
 
 ## 開発

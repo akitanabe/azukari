@@ -6,7 +6,16 @@ Azukari is a PHP library for storing **confidential data** separately from busin
 
 You define the schema and access policy for each kind of data, such as contract terms, internal financial figures or personal information. Azukari encrypts each record and applies your policy when a caller reads it. A field can be disclosed in full, masked or withheld.
 
-Use the **Raw API** directly or build a **Typed Vault** around it to fit your application's domain model.
+## Four responsibilities
+
+| Component | Responsibility |
+|---|---|
+| [Vault](src/Core/Vault.php) | Issues, resolves, revokes and erases records through tokens. At issuance, it stores any configured search index entries with the record. |
+| [VaultSearch](src/Core/VaultSearch.php) | Finds records by an indexed field. It checks search permission, verifies candidates and returns matches the caller may resolve as `Record` objects. |
+| TypedVault | Binds the request's `AccessContext` and exposes domain operations such as `resolve()` and `findByPostalCode()`. |
+| VaultDTO | Exposes `Record` fields under domain names and returns their values and disclosure states through `DisclosureValue`. |
+
+The library provides `Vault` and `VaultSearch` as general-purpose APIs. Your application defines its own TypedVault and VaultDTO.
 
 ## Try it with SQLite
 
@@ -111,39 +120,42 @@ echo $record->read('price')->disclosure->name, PHP_EOL;  // Denied
 
 Each field returns a [DisclosureValue](src/Core/Record/DisclosureValue.php). Check `disclosure` and `state` before interpreting a null `value`. A field can be present with a null value, missing from an older record, or unavailable because the policy hides its existence.
 
-## Adapting Azukari to your domain
-
-A **Typed Vault** binds the authenticated context and exposes operations in your application's vocabulary. A **Vault DTO** exposes named properties and delegates field reads to `Record`. The Raw API enforces the same access policy whether you use a wrapper or call it directly.
-
-For a separate example, see [AddressVault](example/AddressVault.php) and [Address](example/Address.php). You can use a Vault DTO as part of a domain model or map disclosed fields to your own value object. No base class is required.
-
-Keep resolved records and their wrappers within the current request or job. A property read can throw `VaultException` if decryption fails.
-
-## Choosing an operation
+## Working with tokens through Vault
 
 | Method | Behavior |
 |---|---|
-| `issue()` | Stores an immutable encrypted record and returns its token. |
-| `resolve()` | Looks up a known token and checks access before returning a record. |
+| `issue()` | Stores an immutable encrypted record with any configured index entries and returns its token. |
+| `resolve()` | Looks up a token, checks access and returns a `Record`. |
 | `resolveMany()` | Preserves input order and duplicates. A missing, revoked or denied record fails the entire call. |
-| `VaultSearch::searchExact()` | Finds authorized records by an indexed field without requiring their tokens. |
 | `revoke()` | Prevents future resolution and search without deleting the record. |
 | `erase()` | Removes the token, payload and index entries from the active database, including for a revoked record. |
 
-### Exact search with blind indexes
+## Finding records through VaultSearch
+
+`VaultSearch::searchExact()` finds exact matches on a string field configured with a blind index and returns a list of `Record` objects the caller may resolve.
 
 Search is opt-in. To enable it, apply migration 002, add `blindIndexes: ['reference']` to the [Schema](src/Core/Record/Schema.php) constructor on every writer, and supply a [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) with a separate, stable 32-byte key.
 
-Use the same indexed schema, store configuration, keys and payload format as the issuing `Vault`. `Vault::issue()` stores the index entries with the record.
+Configure the search with the same indexed schema, store configuration, keys and payload format as the issuing `Vault`.
 
 ```php
 $search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
-$records = $search->searchExact($context, 'reference', 'CTR-2026-1234');
+$records = $search->searchExact($support, 'reference', 'CTR-2026-1234');
 ```
 
-The demo grants no search permission. The [authorizer](src/Core/Authorization/VaultAuthorizer.php) must grant `Operation::Search` with `Disclosure::Full` on the requested field, first for the schema (null record ID) and then for each candidate. `Operation::Resolve` separately controls what the caller can read. Azukari decrypts authorized candidates and verifies the exact value before returning matches.
+The demo grants no search permission. The [authorizer](src/Core/Authorization/VaultAuthorizer.php) must grant `Operation::Search` with `Disclosure::Full` on the requested field, first for the schema (null record ID) and then for each candidate. `Operation::Resolve` separately controls access to each candidate and the disclosure of its fields. `VaultSearch` decrypts candidates that pass both checks and verifies the exact value before returning matches.
 
 Equal values in the same indexed field produce equal tags, revealing their frequency to the database. Choose fields accordingly. Only newly issued records receive tags. Adding an index or changing the index key requires rebuilding tags for existing data. Azukari does not backfill them automatically.
+
+## Using TypedVault and VaultDTO in your domain
+
+The address example uses [AddressVault](example/AddressVault.php) as its TypedVault. It takes the request's `AccessContext` at creation. When the caller invokes `resolve($token)`, it passes the bound context to `Vault::resolve()` and wraps the resulting `Record` in an [Address](example/Address.php) VaultDTO. The `Address` property `postalCode` reads `postal_code` from the record and returns its `DisclosureValue`.
+
+To add postal code search, define `findByPostalCode()` on your TypedVault. Pass its bound context and the postal code to `VaultSearch::searchExact()`, then wrap each returned `Record` in an `Address`.
+
+You can use a VaultDTO as part of a domain model or map its disclosed fields to your own value object. TypedVault and VaultDTO require no common base class.
+
+Keep resolved records and their wrappers within the current request or job. A property read can throw `VaultException` if decryption fails.
 
 ## Storage and configuration
 
@@ -155,7 +167,7 @@ The PDO stores use a payload table named `<schema>_vault` for each schema. Migra
 | MySQL (`pdo_mysql`) | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) |
 
 - Use a dedicated PDO connection in exception mode. Azukari manages its own transactions. MySQL requires autocommit and strict SQL mode.
-- Build `AccessContext` from trusted authentication. Your application supplies the authorization policy, schema and keys. Both APIs enforce the same disclosure decisions.
+- Build `AccessContext` from trusted authentication. Your application supplies the authorization policy, schema and keys. TypedVault delegates authorization to `Vault` and `VaultSearch`.
 - The default [payload cipher](src/Core/Cryptography/OpenSslPayloadCipher.php) uses AES-256-GCM. Keep distinct, persistent 32-byte token and data keys outside the vault database. The demo generates fresh keys on every run. See the [key provider contract](src/Core/Cryptography/VaultKeyProvider.php) for versioning and database restore requirements.
 
 ## Development
