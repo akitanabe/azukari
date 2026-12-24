@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace App\Example;
+namespace Azukari\Example;
 
-use App\Core\Authorization\AccessContext;
-use App\Core\Authorization\VaultAuthorizer;
-use App\Core\Cryptography\PayloadCipher;
-use App\Core\Cryptography\VaultKeyProvider;
-use App\Core\Record\Schema;
-use App\Core\Storage\VaultStore;
-use App\Core\Token;
-use App\Core\Vault;
+use Azukari\Core\Authorization\AccessContext;
+use Azukari\Core\Authorization\VaultAuthorizer;
+use Azukari\Core\Cryptography\PayloadCipher;
+use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Storage\VaultStore;
+use Azukari\Core\Token;
+use Azukari\Core\Vault;
 use SensitiveParameter;
 
 final readonly class AddressVault

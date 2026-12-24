@@ -28,12 +28,12 @@ composer install
 
 require __DIR__ . '/vendor/autoload.php';
 
-use App\Core\Authorization\{AccessContext, AccessDecision, AccessRequest, Operation, VaultAuthorizer};
-use App\Core\Cryptography\VaultKeyProvider;
-use App\Core\Record\Disclosure;
-use App\Core\Record\Schema;
-use App\Core\Storage\SqliteVaultStore;
-use App\Core\Vault;
+use Azukari\Core\Authorization\{AccessContext, AccessDecision, AccessRequest, Operation, VaultAuthorizer};
+use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Storage\SqliteVaultStore;
+use Azukari\Core\Vault;
 
 $pdo = new PDO('sqlite::memory:');
 $pdo->exec('PRAGMA foreign_keys = ON');

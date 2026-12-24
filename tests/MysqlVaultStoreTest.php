@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-use App\Core\Authorization\AccessContext;
-use App\Core\Record\Disclosure;
-use App\Core\Record\Record;
-use App\Core\Storage\MysqlVaultStore;
-use App\Core\VaultException;
-use App\Example\AddressVault;
+use Azukari\Core\Authorization\AccessContext;
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Record;
+use Azukari\Core\Storage\MysqlVaultStore;
+use Azukari\Core\VaultException;
+use Azukari\Example\AddressVault;
 
 it('stores, resolves in batches, revokes, and erases MySQL records', function (): void {
     $dsn = getenv('VAULT_MYSQL_TEST_DSN');

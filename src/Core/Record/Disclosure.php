@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Core\Record;
+namespace Azukari\Core\Record;
 
 enum Disclosure
 {

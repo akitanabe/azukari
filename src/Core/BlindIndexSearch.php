@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-namespace App\Core;
+namespace Azukari\Core;
 
-use App\Core\Authorization\AccessContext;
-use App\Core\Authorization\AccessRequest;
-use App\Core\Authorization\Operation;
-use App\Core\Authorization\VaultAuthorizer;
-use App\Core\Cryptography\BlindIndex;
-use App\Core\Cryptography\BlindIndexKeyProvider;
-use App\Core\Cryptography\VaultKeyProvider;
-use App\Core\Record\Disclosure;
-use App\Core\Record\Record;
-use App\Core\Record\Schema;
-use App\Core\Record\VaultRecordReader;
-use App\Core\Storage\BlindIndexStore;
-use App\Core\Storage\VaultStore;
+use Azukari\Core\Authorization\AccessContext;
+use Azukari\Core\Authorization\AccessRequest;
+use Azukari\Core\Authorization\Operation;
+use Azukari\Core\Authorization\VaultAuthorizer;
+use Azukari\Core\Cryptography\BlindIndex;
+use Azukari\Core\Cryptography\BlindIndexKeyProvider;
+use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Record;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\VaultRecordReader;
+use Azukari\Core\Storage\BlindIndexStore;
+use Azukari\Core\Storage\VaultStore;
 use SensitiveParameter;
 
 /** @internal */

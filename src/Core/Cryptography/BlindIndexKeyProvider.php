@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Core\Cryptography;
+namespace Azukari\Core\Cryptography;
 
 interface BlindIndexKeyProvider extends VaultKeyProvider
 {

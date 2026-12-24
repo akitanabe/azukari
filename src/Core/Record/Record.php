@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Core\Record;
+namespace Azukari\Core\Record;
 
-use App\Core\VaultException;
+use Azukari\Core\VaultException;
 use SensitiveParameter;
 
 /**

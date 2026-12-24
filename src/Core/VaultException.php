@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Core;
+namespace Azukari\Core;
 
 use Closure;
 use RuntimeException;

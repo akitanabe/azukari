@@ -2,24 +2,24 @@
 
 declare(strict_types=1);
 
-use App\Core\Authorization\AccessContext;
-use App\Core\Authorization\AccessDecision;
-use App\Core\Authorization\AccessRequest;
-use App\Core\Authorization\Operation;
-use App\Core\Authorization\VaultAuthorizer;
-use App\Core\Cryptography\OpenSslPayloadCipher;
-use App\Core\Cryptography\PayloadCipher;
-use App\Core\Cryptography\VaultKeyProvider;
-use App\Core\Record\Disclosure;
-use App\Core\Record\Record;
-use App\Core\Record\Schema;
-use App\Core\Record\ValueState;
-use App\Core\Storage\SqliteVaultStore;
-use App\Core\Storage\VaultStore;
-use App\Core\Token;
-use App\Core\Vault;
-use App\Core\VaultException;
-use App\Example\AddressVault;
+use Azukari\Core\Authorization\AccessContext;
+use Azukari\Core\Authorization\AccessDecision;
+use Azukari\Core\Authorization\AccessRequest;
+use Azukari\Core\Authorization\Operation;
+use Azukari\Core\Authorization\VaultAuthorizer;
+use Azukari\Core\Cryptography\OpenSslPayloadCipher;
+use Azukari\Core\Cryptography\PayloadCipher;
+use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Record;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\ValueState;
+use Azukari\Core\Storage\SqliteVaultStore;
+use Azukari\Core\Storage\VaultStore;
+use Azukari\Core\Token;
+use Azukari\Core\Vault;
+use Azukari\Core\VaultException;
+use Azukari\Example\AddressVault;
 
 function open_vault_database(string $path): PDO
 {
@@ -59,7 +59,7 @@ function address_authorizer(): VaultAuthorizer
 /** @param (Closure(): void)|null $onDataKeyRead */
 function address_keys(?Closure $onDataKeyRead = null): VaultKeyProvider
 {
-    return new class($onDataKeyRead) implements App\Core\Cryptography\BlindIndexKeyProvider {
+    return new class($onDataKeyRead) implements Azukari\Core\Cryptography\BlindIndexKeyProvider {
         public function indexKey(): string
         {
             return str_repeat('i', times: 32);
@@ -560,7 +560,7 @@ function indexed_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
 {
     $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city', 'building']);
     $store = match ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
-        'mysql' => new App\Core\Storage\MysqlVaultStore($pdo, $schema),
+        'mysql' => new Azukari\Core\Storage\MysqlVaultStore($pdo, $schema),
         default => new SqliteVaultStore($pdo, $schema),
     };
     return new Vault($store, $schema, $authorizer ?? address_authorizer(), address_keys());

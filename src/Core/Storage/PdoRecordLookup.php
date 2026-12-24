@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Core\Storage;
+namespace Azukari\Core\Storage;
 
-use App\Core\VaultException;
+use Azukari\Core\VaultException;
 use PDO;
 use SensitiveParameter;
 

@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace App\Core\Record;
+namespace Azukari\Core\Record;
 
-use App\Core\Cryptography\PayloadCipher;
-use App\Core\Cryptography\PayloadContext;
-use App\Core\Cryptography\VaultKeyProvider;
-use App\Core\VaultException;
+use Azukari\Core\Cryptography\PayloadCipher;
+use Azukari\Core\Cryptography\PayloadContext;
+use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\VaultException;
 use SensitiveParameter;
 use stdClass;
 

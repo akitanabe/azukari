@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace App\Example;
+namespace Azukari\Example;
 
-use App\Core\Record\DisclosureValue;
-use App\Core\Record\Record;
+use Azukari\Core\Record\DisclosureValue;
+use Azukari\Core\Record\Record;
 
 /** A request-scoped address whose property reads may throw a VaultException. */
 final class Address

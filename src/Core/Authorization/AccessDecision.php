@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Core\Authorization;
+namespace Azukari\Core\Authorization;
 
-use App\Core\Record\Disclosure;
+use Azukari\Core\Record\Disclosure;
 
 final readonly class AccessDecision
 {

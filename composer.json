@@ -12,13 +12,13 @@
     },
     "autoload": {
         "psr-4": {
-            "App\\": "src/"
+            "Azukari\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "App\\Example\\": "example/",
-            "App\\PHPStan\\": "tools/phpstan/"
+            "Azukari\\Example\\": "example/",
+            "Azukari\\PHPStan\\": "tools/phpstan/"
         }
     },
     "config": {
