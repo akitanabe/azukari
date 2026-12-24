@@ -4,12 +4,35 @@ declare(strict_types=1);
 
 namespace Azukari\Core\Cryptography;
 
+use Azukari\Core\Record\Schema;
 use Azukari\Core\VaultException;
 use SensitiveParameter;
 
 /** @internal */
 final class BlindIndex
 {
+    /**
+     * @param array<string, string|null> $values
+     * @return list<string>
+     */
+    public static function tags(
+        #[SensitiveParameter]
+        string $key,
+        Schema $schema,
+        #[SensitiveParameter]
+        array $values,
+    ): array {
+        $tags = [];
+        foreach ($schema->blindIndexes as $field) {
+            if ($values[$field] === null) {
+                continue;
+            }
+            $tags[] = self::tag($key, $schema->name, $field, $values[$field]);
+        }
+
+        return $tags;
+    }
+
     public static function tag(
         #[SensitiveParameter]
         string $key,

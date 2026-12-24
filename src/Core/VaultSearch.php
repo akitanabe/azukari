@@ -10,61 +10,53 @@ use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Cryptography\BlindIndex;
 use Azukari\Core\Cryptography\BlindIndexKeyProvider;
-use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Cryptography\OpenSslPayloadCipher;
+use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Record;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\VaultRecordReader;
 use Azukari\Core\Storage\BlindIndexStore;
-use Azukari\Core\Storage\VaultStore;
 use SensitiveParameter;
 
-/** @internal */
-final readonly class BlindIndexSearch
+/**
+ * Uses the indexed schema, store, keys and payload format configured on the writer.
+ * Callers must obtain the access context from trusted authentication.
+ */
+final readonly class VaultSearch
 {
-    private function __construct(
-        private Schema $schema,
-        private BlindIndexStore $store,
-        private BlindIndexKeyProvider $keys,
-        private VaultAuthorizer $authorizer,
-        private VaultRecordReader $reader,
-    ) {}
+    private VaultRecordReader $reader;
 
-    public static function configure(
-        Schema $schema,
-        VaultStore $store,
-        VaultKeyProvider $keys,
-        VaultAuthorizer $authorizer,
-        VaultRecordReader $reader,
-    ): ?self {
-        if ($schema->blindIndexes === []) {
-            return null;
-        }
-        if (!$store instanceof BlindIndexStore || !$keys instanceof BlindIndexKeyProvider) {
+    public function __construct(
+        private BlindIndexStore $store,
+        private Schema $schema,
+        private VaultAuthorizer $authorizer,
+        private BlindIndexKeyProvider $keys,
+        ?PayloadCipher $cipher = null,
+    ) {
+        if ($store->schemaName() !== $schema->name || $schema->blindIndexes === []) {
             throw new VaultException();
         }
-        return new self($schema, $store, $keys, $authorizer, $reader);
+
+        $this->reader = new VaultRecordReader($schema, $keys, $cipher ?? new OpenSslPayloadCipher());
     }
 
     /**
-     * @param array<string, string|null> $values
-     * @return list<string>
+     * Search one indexed string field by byte equality. Null and absent values never match.
+     * Search requires Full for the field at schema and row level. Resolve controls disclosure.
+     * @return list<Record> Authorized matches in internal ID order.
      */
-    public function tags(#[SensitiveParameter] array $values): array
+    public function searchExact(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
     {
-        $key = $this->keys->indexKey();
-        $tags = [];
-        foreach ($this->schema->blindIndexes as $field) {
-            if ($values[$field] === null) {
-                continue;
-            }
-            $tags[] = BlindIndex::tag($key, $this->schema->name, $field, $values[$field]);
-        }
-        return $tags;
+        return VaultException::run(function () use ($context, $field, $value): array {
+            $this->store->requireOutsideTransaction();
+
+            return $this->find($context, $field, $value);
+        });
     }
 
     /** @return list<Record> */
-    public function find(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
+    private function find(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
     {
         if (!in_array($field, $this->schema->blindIndexes, strict: true) || !$this->canSearch($context, $field, null)) {
             throw new VaultException();

@@ -9,6 +9,8 @@ use Azukari\Core\Authorization\AccessDecision;
 use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
+use Azukari\Core\Cryptography\BlindIndex;
+use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Cryptography\PayloadContext;
@@ -35,7 +37,7 @@ final readonly class Vault
 {
     private VaultRecordReader $reader;
     private PayloadCipher $cipher;
-    private ?BlindIndexSearch $search;
+    private ?BlindIndexKeyProvider $indexKeys;
 
     public function __construct(
         private VaultStore $store,
@@ -50,7 +52,14 @@ final readonly class Vault
 
         $this->cipher = $cipher ?? new OpenSslPayloadCipher();
         $this->reader = new VaultRecordReader($schema, $keys, $this->cipher);
-        $this->search = BlindIndexSearch::configure($schema, $store, $keys, $authorizer, $this->reader);
+        if ($schema->blindIndexes === []) {
+            $this->indexKeys = null;
+            return;
+        }
+        if (!$store instanceof BlindIndexStore || !$keys instanceof BlindIndexKeyProvider) {
+            throw new VaultException();
+        }
+        $this->indexKeys = $keys;
     }
 
     /**
@@ -81,8 +90,9 @@ final readonly class Vault
                 'keyVersion' => $keyVersion,
                 'formatVersion' => $formatVersion,
             ];
-            if ($this->search !== null && $this->store instanceof BlindIndexStore) {
-                $this->store->insert($id, $tokenHash, $tokenKeyVersion, $encrypted, $this->search->tags($values));
+            if ($this->indexKeys !== null && $this->store instanceof BlindIndexStore) {
+                $tags = BlindIndex::tags($this->indexKeys->indexKey(), $this->schema, $values);
+                $this->store->insert($id, $tokenHash, $tokenKeyVersion, $encrypted, $tags);
                 return $token;
             }
 
@@ -137,19 +147,6 @@ final readonly class Vault
             }
 
             return $records;
-        });
-    }
-
-    /**
-     * Search one indexed string field by byte equality. Null and absent values never match.
-     * Search requires Full for the field at schema and row level. Resolve controls disclosure.
-     * @return list<Record> Authorized matches in internal ID order.
-     */
-    public function searchExact(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
-    {
-        return VaultException::run(function () use ($context, $field, $value): array {
-            $this->store->requireOutsideTransaction();
-            return $this->search?->find($context, $field, $value) ?? throw new VaultException();
         });
     }
 

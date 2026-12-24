@@ -126,13 +126,20 @@ Keep resolved records and their wrappers within the current request or job. A pr
 | `issue()` | Stores an immutable encrypted record and returns its token. |
 | `resolve()` | Looks up a known token and checks access before returning a record. |
 | `resolveMany()` | Preserves input order and duplicates. A missing, revoked or denied record fails the entire call. |
-| `searchExact()` | Finds authorized records by an indexed field without requiring their tokens. |
+| `VaultSearch::searchExact()` | Finds authorized records by an indexed field without requiring their tokens. |
 | `revoke()` | Prevents future resolution and search without deleting the record. |
 | `erase()` | Removes the token, payload and index entries from the active database, including for a revoked record. |
 
 ### Exact search with blind indexes
 
-Search is opt-in. To enable `$vault->searchExact($context, 'reference', 'CTR-2026-1234')`, apply migration 002, add `blindIndexes: ['reference']` to the [Schema](src/Core/Record/Schema.php) constructor on every writer, and supply a [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) with a separate, stable 32-byte key.
+Search is opt-in. To enable it, apply migration 002, add `blindIndexes: ['reference']` to the [Schema](src/Core/Record/Schema.php) constructor on every writer, and supply a [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) with a separate, stable 32-byte key.
+
+Use the same indexed schema, store configuration, keys and payload format as the issuing `Vault`. `Vault::issue()` stores the index entries with the record.
+
+```php
+$search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
+$records = $search->searchExact($context, 'reference', 'CTR-2026-1234');
+```
 
 The demo grants no search permission. The [authorizer](src/Core/Authorization/VaultAuthorizer.php) must grant `Operation::Search` with `Disclosure::Full` on the requested field, first for the schema (null record ID) and then for each candidate. `Operation::Resolve` separately controls what the caller can read. Azukari decrypts authorized candidates and verifies the exact value before returning matches.
 

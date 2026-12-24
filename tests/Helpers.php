@@ -7,12 +7,15 @@ use Azukari\Core\Authorization\AccessDecision;
 use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
-use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Storage\BlindIndexStore;
+use Azukari\Core\Storage\MysqlVaultStore;
 use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\Storage\VaultStore;
 use Azukari\Core\Vault;
+use Azukari\Core\VaultSearch;
 use Azukari\Example\AddressVault;
 
 function open_vault_database(string $path): PDO
@@ -51,9 +54,9 @@ function address_authorizer(): VaultAuthorizer
 }
 
 /** @param (Closure(): void)|null $onDataKeyRead */
-function address_keys(?Closure $onDataKeyRead = null): VaultKeyProvider
+function address_keys(?Closure $onDataKeyRead = null): BlindIndexKeyProvider
 {
-    return new class($onDataKeyRead) implements Azukari\Core\Cryptography\BlindIndexKeyProvider {
+    return new class($onDataKeyRead) implements BlindIndexKeyProvider {
         public function indexKey(): string
         {
             return str_repeat('i', times: 32);
@@ -115,12 +118,29 @@ function sample_address(): array
     ];
 }
 
-function indexed_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
+function indexed_vault(PDO $pdo): Vault
 {
-    $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city', 'building']);
-    $store = match ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
-        'mysql' => new Azukari\Core\Storage\MysqlVaultStore($pdo, $schema),
+    $schema = indexed_schema();
+
+    return new Vault(indexed_store($pdo, $schema), $schema, address_authorizer(), address_keys());
+}
+
+function indexed_vault_search(PDO $pdo, ?VaultAuthorizer $authorizer = null): VaultSearch
+{
+    $schema = indexed_schema();
+
+    return new VaultSearch(indexed_store($pdo, $schema), $schema, $authorizer ?? address_authorizer(), address_keys());
+}
+
+function indexed_schema(): Schema
+{
+    return new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city', 'building']);
+}
+
+function indexed_store(PDO $pdo, Schema $schema): BlindIndexStore
+{
+    return match ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
+        'mysql' => new MysqlVaultStore($pdo, $schema),
         default => new SqliteVaultStore($pdo, $schema),
     };
-    return new Vault($store, $schema, $authorizer ?? address_authorizer(), address_keys());
 }

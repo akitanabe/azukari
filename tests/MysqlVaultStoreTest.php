@@ -86,7 +86,7 @@ it('resolves records across connections with batch order and field permissions',
 it('finds indexed records across connections and removes their tags on erasure', function (): void {
     $indexed = indexed_vault($this->pdo);
     $token = $indexed->issue($this->admin, ['city' => '千代田区', 'building' => '本館']);
-    $reader = indexed_vault(($this->connect)());
+    $reader = indexed_vault_search(($this->connect)());
 
     expect($reader->searchExact($this->admin, 'city', '千代田区')[0]->read('building')->value)->toBe('本館');
 

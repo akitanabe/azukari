@@ -126,13 +126,20 @@ echo $record->read('price')->disclosure->name, PHP_EOL;  // Denied
 | `issue()` | 発行後に内容を変更できないレコードを暗号化して保存し、トークンを返す。 |
 | `resolve()` | 既知のトークンでレコードを特定し、参照権限を確認して返す。 |
 | `resolveMany()` | 入力順と重複を維持して一括取得する。存在しない、失効済み、または参照を拒否されたレコードが1件でもあれば呼び出し全体が失敗する。 |
-| `searchExact()` | トークンを知らなくても、索引を設定した項目の完全一致で、権限のあるレコードを検索できる。 |
+| `VaultSearch::searchExact()` | トークンを知らなくても、索引を設定した項目の完全一致で、権限のあるレコードを検索できる。 |
 | `revoke()` | レコードを残したまま、以降の参照と検索の対象から外す。 |
 | `erase()` | 稼働中の DB からトークン、暗号化された本体、索引を消去する。失効済みのレコードも消去できる。 |
 
 ### ブラインドインデックスによる完全一致検索
 
-検索は必要な項目だけに設定します。たとえば `$vault->searchExact($context, 'reference', 'CTR-2026-1234')` を使う場合、追加のマイグレーション 002 を適用します。すべての書き込み元で [Schema](src/Core/Record/Schema.php) のコンストラクターに `blindIndexes: ['reference']` を指定し、[BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) から検索専用の同じ32バイト鍵を供給します。
+検索は必要な項目だけに設定します。検索を有効にするには、追加のマイグレーション 002 を適用します。すべての書き込み元で [Schema](src/Core/Record/Schema.php) のコンストラクターに `blindIndexes: ['reference']` を指定し、[BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) から検索専用の同じ32バイト鍵を供給します。
+
+発行側の `Vault` と同じ索引付きスキーマ、ストア設定、鍵、暗号化形式を使います。`Vault::issue()` はレコードと一緒に索引を保存します。
+
+```php
+$search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
+$records = $search->searchExact($context, 'reference', 'CTR-2026-1234');
+```
 
 デモでは検索権限を付与していません。[認可ポリシー](src/Core/Authorization/VaultAuthorizer.php) では、`Operation::Search` で検索対象の項目に `Disclosure::Full` を許可します。最初にスキーマ単位（レコード ID は `null`）、続いて候補ごとに確認します。結果の各項目をどこまで開示するかは `Operation::Resolve` で別途決めます。Azukari は許可された候補を復号し、検索値と完全に一致することを確認してから返します。
 
