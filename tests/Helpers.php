@@ -1,0 +1,126 @@
+<?php
+
+declare(strict_types=1);
+
+use Azukari\Core\Authorization\AccessContext;
+use Azukari\Core\Authorization\AccessDecision;
+use Azukari\Core\Authorization\AccessRequest;
+use Azukari\Core\Authorization\Operation;
+use Azukari\Core\Authorization\VaultAuthorizer;
+use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Storage\SqliteVaultStore;
+use Azukari\Core\Storage\VaultStore;
+use Azukari\Core\Vault;
+use Azukari\Example\AddressVault;
+
+function open_vault_database(string $path): PDO
+{
+    $pdo = new PDO('sqlite:' . $path);
+    $pdo->exec('PRAGMA foreign_keys = ON');
+
+    return $pdo;
+}
+
+function address_vault(PDO $pdo, ?VaultStore $store = null): Vault
+{
+    $schema = AddressVault::schema();
+
+    return new Vault($store ?? new SqliteVaultStore($pdo, $schema), $schema, address_authorizer(), address_keys());
+}
+
+function address_authorizer(): VaultAuthorizer
+{
+    return new class implements VaultAuthorizer {
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return match ($request->context->subjectId) {
+                'admin' => new AccessDecision(true, array_fill_keys($request->fields, Disclosure::Full)),
+                'operator' => $request->operation === Operation::Resolve
+                    ? new AccessDecision(true, [
+                        'postal_code' => Disclosure::Masked,
+                        'city' => Disclosure::Full,
+                        'street' => Disclosure::Masked,
+                    ])
+                    : new AccessDecision(false),
+                default => new AccessDecision(false),
+            };
+        }
+    };
+}
+
+/** @param (Closure(): void)|null $onDataKeyRead */
+function address_keys(?Closure $onDataKeyRead = null): VaultKeyProvider
+{
+    return new class($onDataKeyRead) implements Azukari\Core\Cryptography\BlindIndexKeyProvider {
+        public function indexKey(): string
+        {
+            return str_repeat('i', times: 32);
+        }
+
+        public function __construct(
+            private readonly ?Closure $onDataKeyRead,
+        ) {}
+
+        public function activeTokenKeyVersion(): string
+        {
+            return 'token-1';
+        }
+
+        public function tokenKey(string $version): string
+        {
+            return str_repeat('t', times: 32);
+        }
+
+        public function activeDataKeyVersion(): string
+        {
+            return 'data-1';
+        }
+
+        public function dataKey(string $version): string
+        {
+            if ($this->onDataKeyRead !== null) {
+                ($this->onDataKeyRead)();
+            }
+
+            return str_repeat('d', times: 32);
+        }
+    };
+}
+
+/** @param (Closure(): void)|null $onDataKeyRead */
+function address_vault_for(
+    PDO $pdo,
+    AccessContext $context,
+    ?VaultAuthorizer $authorizer = null,
+    ?Closure $onDataKeyRead = null,
+): AddressVault {
+    return AddressVault::create(
+        store: new SqliteVaultStore($pdo, AddressVault::schema()),
+        authorizer: $authorizer ?? address_authorizer(),
+        keys: address_keys($onDataKeyRead),
+        context: $context,
+    );
+}
+
+function sample_address(): array
+{
+    return [
+        'postal_code' => '100-0001',
+        'prefecture' => '東京都',
+        'city' => '千代田区',
+        'street' => '千代田1-1',
+        'building' => null,
+    ];
+}
+
+function indexed_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
+{
+    $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city', 'building']);
+    $store = match ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
+        'mysql' => new Azukari\Core\Storage\MysqlVaultStore($pdo, $schema),
+        default => new SqliteVaultStore($pdo, $schema),
+    };
+    return new Vault($store, $schema, $authorizer ?? address_authorizer(), address_keys());
+}

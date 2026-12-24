@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+use Azukari\Core\Authorization\AccessContext;
+use Azukari\Core\Cryptography\OpenSslPayloadCipher;
+use Azukari\Core\Cryptography\PayloadCipher;
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Record;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\ValueState;
+use Azukari\Core\Storage\SqliteVaultStore;
+use Azukari\Core\Token;
+use Azukari\Core\Vault;
+use Azukari\Core\VaultException;
+use Azukari\Example\AddressVault;
+
+it('returns the issued value to an authorized subject across connections', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $otherVault = address_vault(open_vault_database($this->path));
+    $result = $otherVault->resolve($this->admin, new Token($token->value));
+    expect($result)->toBeInstanceOf(Record::class);
+
+    foreach (sample_address() as $field => $value) {
+        $resolved = $result->read($field);
+        expect($resolved->disclosure)->toBe(Disclosure::Full)->and($resolved->value)->toBe($value);
+    }
+});
+
+it('issues and resolves records using the configured payload format', function (): void {
+    $cipher = new class implements PayloadCipher {
+        public function formatVersion(): int
+        {
+            return 2;
+        }
+
+        public function encrypt(string $plaintext, string $key, string $aad): string
+        {
+            return new OpenSslPayloadCipher()->encrypt($plaintext, $key, 'test-format:' . $aad);
+        }
+
+        public function decrypt(string $payload, string $key, string $aad): string
+        {
+            return new OpenSslPayloadCipher()->decrypt($payload, $key, 'test-format:' . $aad);
+        }
+    };
+    $schema = AddressVault::schema();
+    $writer = new Vault(
+        new SqliteVaultStore($this->pdo, $schema),
+        $schema,
+        address_authorizer(),
+        address_keys(),
+        $cipher,
+    );
+    $token = $writer->issue($this->admin, sample_address());
+    $reader = AddressVault::create(
+        new SqliteVaultStore(open_vault_database($this->path), $schema),
+        address_authorizer(),
+        address_keys(),
+        $this->admin,
+        $cipher,
+    );
+
+    expect($reader->resolve($token)->city->value)
+        ->toBe('千代田区')
+        ->and(fn() => $this->vault->resolve($this->admin, $token)->read('city'))
+        ->toThrow(VaultException::class);
+});
+
+it('rejects a store configured for a different schema', function (): void {
+    $store = new SqliteVaultStore($this->pdo, new Schema('other', ['city' => false]));
+
+    expect(fn() => address_vault($this->pdo, store: $store))->toThrow(VaultException::class);
+});
+
+it('rejects invalid data and unauthorized issuance without creating a token', function (): void {
+    expect(fn() => $this->vault->issue($this->admin, ['city' => '千代田区']))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $this->vault->issue(new AccessContext('operator'), sample_address()))
+        ->toThrow(VaultException::class)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
+        ->toBe(0);
+});
+
+it('returns only the allowed disclosures and preserves the distinction between denied and null', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $result = $this->vault->resolve(new AccessContext('operator'), $token);
+
+    expect($result->read('postal_code')->disclosure)
+        ->toBe(Disclosure::Masked)
+        ->and($result->read('postal_code')->value)
+        ->toBe('100-****')
+        ->and($result->read('city')->value)
+        ->toBe('千代田区')
+        ->and($result->read('street')->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($result->read('street')->state)
+        ->toBe(ValueState::Unavailable)
+        ->and($result->read('street')->value)
+        ->toBeNull()
+        ->and($result->read('building')->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($this->vault->resolve($this->admin, $token)->read('building')->disclosure)
+        ->toBe(Disclosure::Full)
+        ->and(fn() => $this->vault->resolve(new AccessContext('stranger'), $token))
+        ->toThrow(VaultException::class);
+});
+
+it('fails closed when stored ciphertext fails authentication', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $this->pdo->exec('UPDATE address_vault SET payload = zeroblob(length(payload))');
+
+    $record = $this->vault->resolve($this->admin, $token);
+    expect(fn() => $record->read('city'))->toThrow(VaultException::class);
+});
