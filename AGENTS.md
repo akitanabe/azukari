@@ -1,0 +1,38 @@
+# Repository Guidelines
+
+## Project Structure
+
+Azukari is a PHP library for storing and selectively disclosing confidential records. The Composer namespace `Azukari\` maps to `src/`. The library APIs live in `src/Core/`, with supporting code in `Authorization/`, `Cryptography/`, `Record/`, and `Storage/`. Keep application-specific schemas, wrappers, and migrations in `example/`. SQLite tests live in `tests/Sqlite/`, and MySQL integration tests live in `tests/MysqlVaultStoreTest.php`.
+
+## Design Responsibilities
+
+Keep these responsibilities separate. Azukari provides `Vault` and `VaultSearch`. Applications define TypedVault and VaultDTO.
+
+- **Vault** issues, resolves, revokes, and erases records through tokens. At issuance, it stores configured search index entries with the record.
+- **VaultSearch** checks search permission, verifies exact matches on indexed fields, and returns authorized `Record` objects.
+- **TypedVault** binds the request's `AccessContext` and delegates domain operations such as `findByPostalCode()` to library APIs.
+- **VaultDTO** exposes `Record` fields under domain names and conveys each field's value and disclosure state through `DisclosureValue`.
+
+## Development Commands
+
+Use PHP 8.5 or later with Composer, OpenSSL, PDO, and PDO SQLite. The dev container in `.devcontainer/` also provides a MySQL service for integration testing.
+
+- `composer install` installs dependencies and development tools.
+- `vendor/bin/pest` runs the test suite. Add `tests/Sqlite` to run SQLite tests only.
+- `vendor/bin/phpstan analyse` checks `src/` and `example/` at the configured maximum level.
+- `vendor/bin/mago fmt --check src example tests` checks formatting. Drop `--check` to apply it.
+- `vendor/bin/mago lint src example tests` runs lint checks.
+
+## Coding Style
+
+Use four spaces, `declare(strict_types=1);`, and filenames that match their PascalCase class names. Use camelCase for methods and properties. Keep deterministic calculations separate from side effects such as database writes, randomness, and time. Document public contracts and caller obligations.
+
+## Testing
+
+Use Pest with behavior-focused `it('...')` descriptions in `*Test.php` files. For behavior changes, start with a failing test, make it pass, then refactor. Cover observable results through public APIs, including authorization and field disclosure when affected.
+
+MySQL tests require PDO MySQL and `VAULT_MYSQL_TEST_DSN`, `VAULT_MYSQL_TEST_USER`, and `VAULT_MYSQL_TEST_PASSWORD`. Use an empty, dedicated database because the tests create and drop tables.
+
+## Commits and Pull Requests
+
+Follow the history's short, imperative commit subjects, such as “Split vault tests by behavior.” Explain the motivation in the commit body when it needs context. In pull requests, summarize the behavior change, link the relevant issue when one exists, and list the checks you ran. Call out public API or migration changes and update both READMEs when user-facing examples change.
