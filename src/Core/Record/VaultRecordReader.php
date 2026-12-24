@@ -10,7 +10,6 @@ use App\Core\Cryptography\VaultKeyProvider;
 use App\Core\VaultException;
 use SensitiveParameter;
 use stdClass;
-use Throwable;
 
 /**
  * @internal
@@ -31,30 +30,35 @@ final readonly class VaultRecordReader
      */
     public function readAll(#[SensitiveParameter] array $record, array $permissions): array
     {
-        try {
-            if ($record['format_version'] !== $this->cipher->formatVersion()) {
-                throw new VaultException();
-            }
+        return VaultException::run(fn(): array => $this->schema->disclose($this->decrypt($record), $permissions));
+    }
 
-            $payloadContext = new PayloadContext(
-                $record['id'],
-                $this->schema->name,
-                $record['format_version'],
-                $record['key_version'],
-            );
-            $plaintext = $this->cipher->decrypt(
-                $record['payload'],
-                $this->keys->dataKey($record['key_version']),
-                $payloadContext->associatedData(),
-            );
-            $values = json_decode($plaintext, associative: false, flags: JSON_THROW_ON_ERROR);
-            if (!$values instanceof stdClass) {
-                throw new VaultException();
-            }
-
-            return $this->schema->disclose((array) $values, $permissions);
-        } catch (Throwable) {
+    /**
+     * @param EncryptedRecord $record
+     * @return array<array-key, mixed>
+     */
+    public function decrypt(#[SensitiveParameter] array $record): array
+    {
+        if ($record['format_version'] !== $this->cipher->formatVersion()) {
             throw new VaultException();
         }
+
+        $payloadContext = new PayloadContext(
+            $record['id'],
+            $this->schema->name,
+            $record['format_version'],
+            $record['key_version'],
+        );
+        $plaintext = $this->cipher->decrypt(
+            $record['payload'],
+            $this->keys->dataKey($record['key_version']),
+            $payloadContext->associatedData(),
+        );
+        $values = json_decode($plaintext, associative: false, flags: JSON_THROW_ON_ERROR);
+        if (!$values instanceof stdClass) {
+            throw new VaultException();
+        }
+
+        return (array) $values;
     }
 }

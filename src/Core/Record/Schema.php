@@ -13,12 +13,18 @@ final readonly class Schema
     /**
      * @param non-empty-array<string, bool> $nullable Fields of this schema and whether each may be null.
      * @param array<string, Closure(string): string> $masks Trusted transformations configured by the application.
+     * @param list<string> $blindIndexes Fields indexed for exact search on newly issued records.
      */
     public function __construct(
         public string $name,
         private array $nullable,
         private array $masks = [],
+        public array $blindIndexes = [],
     ) {
+        if (count(array_intersect($this->fields(), $blindIndexes)) !== count($blindIndexes)) {
+            throw new VaultException();
+        }
+
         if (preg_match('/\A[a-z][a-z0-9_]*\z/', $name) !== 1) {
             throw new VaultException();
         }
@@ -54,7 +60,7 @@ final readonly class Schema
         $result = [];
         foreach (array_intersect_key($this->nullable, $input) as $field => $nullable) {
             $value = $input[$field];
-            if (!is_string($value) && !($nullable && $value === null)) {
+            if ($value === null ? !$nullable : !is_string($value)) {
                 throw new VaultException();
             }
 

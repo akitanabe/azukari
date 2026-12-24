@@ -30,6 +30,7 @@ it('stores, resolves in batches, revokes, and erases MySQL records', function ()
     $createdTables = [];
     try {
         $migration = file_get_contents(__DIR__ . '/../example/migrations/mysql/001_address.sql');
+        $migration .= file_get_contents(__DIR__ . '/../example/migrations/mysql/002_blind_indexes.sql');
         foreach (explode(';', $migration) as $sql) {
             if (trim($sql) === '') {
                 continue;
@@ -63,6 +64,15 @@ it('stores, resolves in batches, revokes, and erases MySQL records', function ()
             ->toBe(Disclosure::Denied)
             ->and($operatorRecord->read('postal_code')->disclosure)
             ->toBe(Disclosure::Masked);
+
+        $indexed = indexed_vault($pdo);
+        $indexedToken = $indexed->issue($admin, ['city' => '千代田区', 'building' => '本館']);
+        $reader = indexed_vault($otherConnection);
+        expect($reader->searchExact($admin, 'city', '千代田区')[0]->read('building')->value)->toBe('本館');
+        $indexed->revoke($admin, $indexedToken);
+        expect($reader->searchExact($admin, 'city', '千代田区'))->toBe([]);
+        $indexed->erase($admin, $indexedToken);
+        expect((int) $pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
 
         $pdo->exec("UPDATE vault_encryption_usage SET attempts = 16777215 WHERE key_version = 'data-1'");
         $vault->issue($admin, sample_address());

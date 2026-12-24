@@ -14,20 +14,20 @@ use SensitiveParameter;
  */
 final class Record
 {
-    /** @var array<string, DisclosureValue>|null */
-    private ?array $disclosed = null;
-
     /**
      * @internal Constructed after Vault has authorized the record.
      *
      * @param EncryptedRecord $record
      * @param array<string, Disclosure> $permissions
+     * @param array<string, DisclosureValue>|null $disclosed
      */
     public function __construct(
         #[SensitiveParameter]
         private readonly array $record,
         private readonly array $permissions,
         private readonly VaultRecordReader $reader,
+        #[SensitiveParameter]
+        private ?array $disclosed = null,
     ) {}
 
     public function read(string $field): DisclosureValue

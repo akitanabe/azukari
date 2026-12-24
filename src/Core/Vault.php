@@ -17,13 +17,14 @@ use App\Core\Record\Record;
 use App\Core\Record\Schema;
 use App\Core\Record\VaultRecordReader;
 use App\Core\Storage\BatchVaultStore;
+use App\Core\Storage\BlindIndexStore;
 use App\Core\Storage\VaultStore;
-use Closure;
 use SensitiveParameter;
-use Throwable;
 
 /**
  * Uses a store configured for the same registered schema.
+ * Indexed schemas require BlindIndexStore and BlindIndexKeyProvider on every writer.
+ * Only records issued with the configured indexes and key are searchable.
  * Uses one configured payload format for both writing and reading.
  * Callers must leave transaction management to Vault.
  * Callers must obtain the access context from trusted authentication.
@@ -34,6 +35,7 @@ final readonly class Vault
 {
     private VaultRecordReader $reader;
     private PayloadCipher $cipher;
+    private ?BlindIndexSearch $search;
 
     public function __construct(
         private VaultStore $store,
@@ -48,6 +50,7 @@ final readonly class Vault
 
         $this->cipher = $cipher ?? new OpenSslPayloadCipher();
         $this->reader = new VaultRecordReader($schema, $keys, $this->cipher);
+        $this->search = BlindIndexSearch::configure($schema, $store, $keys, $authorizer, $this->reader);
     }
 
     /**
@@ -57,10 +60,11 @@ final readonly class Vault
      */
     public function issue(AccessContext $context, #[SensitiveParameter] array $value): Token
     {
-        return $this->run(function () use ($context, $value): Token {
+        return VaultException::run(function () use ($context, $value): Token {
             $this->store->requireOutsideTransaction();
             $this->authorize($context, Operation::Issue, null);
-            $plaintext = json_encode($this->schema->normalize($value), JSON_THROW_ON_ERROR);
+            $values = $this->schema->normalize($value);
+            $plaintext = json_encode($values, JSON_THROW_ON_ERROR);
             $token = new Token(bin2hex(random_bytes(32)));
             $id = bin2hex(random_bytes(16));
             $tokenKeyVersion = $this->keys->activeTokenKeyVersion();
@@ -72,12 +76,17 @@ final readonly class Vault
             $this->store->reserveEncryptionAttempt($keyVersion);
             $payload = $this->cipher->encrypt($plaintext, $key, $payloadContext->associatedData());
 
-            $this->store->insert($id, $tokenHash, $tokenKeyVersion, [
+            $encrypted = [
                 'bytes' => $payload,
                 'keyVersion' => $keyVersion,
                 'formatVersion' => $formatVersion,
-            ]);
+            ];
+            if ($this->search !== null && $this->store instanceof BlindIndexStore) {
+                $this->store->insert($id, $tokenHash, $tokenKeyVersion, $encrypted, $this->search->tags($values));
+                return $token;
+            }
 
+            $this->store->insert($id, $tokenHash, $tokenKeyVersion, $encrypted);
             return $token;
         });
     }
@@ -88,7 +97,7 @@ final readonly class Vault
      */
     public function resolve(AccessContext $context, #[SensitiveParameter] Token $token): Record
     {
-        return $this->run(function () use ($context, $token): Record {
+        return VaultException::run(function () use ($context, $token): Record {
             $this->store->requireOutsideTransaction();
 
             return $this->authorizeRecord($context, $this->findRecord($token));
@@ -104,7 +113,7 @@ final readonly class Vault
      */
     public function resolveMany(AccessContext $context, #[SensitiveParameter] array $tokens): array
     {
-        return $this->run(function () use ($context, $tokens): array {
+        return VaultException::run(function () use ($context, $tokens): array {
             $this->store->requireOutsideTransaction();
             if ($tokens === []) {
                 return [];
@@ -131,10 +140,23 @@ final readonly class Vault
         });
     }
 
+    /**
+     * Search one indexed string field by byte equality. Null and absent values never match.
+     * Search requires Full for the field at schema and row level. Resolve controls disclosure.
+     * @return list<Record> Authorized matches in internal ID order.
+     */
+    public function searchExact(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
+    {
+        return VaultException::run(function () use ($context, $field, $value): array {
+            $this->store->requireOutsideTransaction();
+            return $this->search?->find($context, $field, $value) ?? throw new VaultException();
+        });
+    }
+
     /** Repeated revocation of an existing record still requires authorization. */
     public function revoke(AccessContext $context, #[SensitiveParameter] Token $token): void
     {
-        $this->run(function () use ($context, $token): void {
+        VaultException::run(function () use ($context, $token): void {
             $this->store->requireOutsideTransaction();
             $this->store->transaction(function () use ($context, $token): void {
                 $id = $this->findRecord($token)['id'];
@@ -147,7 +169,7 @@ final readonly class Vault
     /** Erase the record from the active database, including an already revoked record. */
     public function erase(AccessContext $context, #[SensitiveParameter] Token $token): void
     {
-        $this->run(function () use ($context, $token): void {
+        VaultException::run(function () use ($context, $token): void {
             $this->store->requireOutsideTransaction();
             $this->store->transaction(function () use ($context, $token): void {
                 $id = $this->findRecord($token)['id'];
@@ -187,19 +209,5 @@ final readonly class Vault
         }
 
         return $decision;
-    }
-
-    /**
-     * @template T
-     * @param Closure(): T $operation
-     * @return T
-     */
-    private function run(Closure $operation): mixed
-    {
-        try {
-            return $operation();
-        } catch (Throwable) {
-            throw new VaultException();
-        }
     }
 }

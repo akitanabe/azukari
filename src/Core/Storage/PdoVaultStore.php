@@ -13,8 +13,10 @@ use SensitiveParameter;
 use Throwable;
 
 /** @internal Shared record persistence for PDO stores. */
-abstract readonly class PdoVaultStore implements BatchVaultStore
+abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStore
 {
+    use PdoRecordLookup;
+
     protected const int MAX_ENCRYPTION_ATTEMPTS = 16_777_216;
 
     private string $payloadTable;
@@ -46,6 +48,7 @@ abstract readonly class PdoVaultStore implements BatchVaultStore
         }
     }
 
+    /** @param list<string> $tags */
     public function insert(
         string $id,
         #[SensitiveParameter]
@@ -53,8 +56,10 @@ abstract readonly class PdoVaultStore implements BatchVaultStore
         string $tokenKeyVersion,
         #[SensitiveParameter]
         array $payload,
+        #[SensitiveParameter]
+        array $tags = [],
     ): void {
-        $this->transaction(function () use ($id, $tokenHash, $tokenKeyVersion, $payload): void {
+        $this->transaction(function () use ($id, $tokenHash, $tokenKeyVersion, $payload, $tags): void {
             $this->execute('INSERT INTO vault_tokens (id, token_hash, token_key_version, schema_name, created_at)
                  VALUES (?, ?, ?, ?, ?)', [
                 $id,
@@ -72,51 +77,10 @@ abstract readonly class PdoVaultStore implements BatchVaultStore
             $statement->bindValue(3, $payload['keyVersion']);
             $statement->bindValue(4, $payload['formatVersion'], PDO::PARAM_INT);
             $statement->execute();
-        });
-    }
-
-    public function findRecord(#[SensitiveParameter] string $tokenHash, string $version): array
-    {
-        return $this->findRecords([$tokenHash], $version)[$tokenHash] ?? throw new VaultException();
-    }
-
-    public function findRecords(#[SensitiveParameter] array $tokenHashes, string $version): array
-    {
-        $records = [];
-        // Keep lookups within SQLite's older 999-parameter default, including the version and schema.
-        foreach (array_chunk($tokenHashes, length: 500) as $hashes) {
-            $placeholders = implode(', ', array_fill(start_index: 0, count: count($hashes), value: '?'));
-            $parameters = $hashes;
-            $parameters[] = $version;
-            $parameters[] = $this->schema->name;
-            $statement = $this->execute(
-                "SELECT t.token_hash, t.id, t.revoked_at, p.payload, p.key_version, p.format_version
-                 FROM vault_tokens AS t JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
-                 WHERE t.token_hash IN ({$placeholders}) AND t.token_key_version = ? AND t.schema_name = ?",
-                $parameters,
-            );
-            while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
-                if (
-                    !is_string($row['token_hash'])
-                    || !is_string($row['id'])
-                    || $row['revoked_at'] !== null && !is_string($row['revoked_at'])
-                    || !is_string($row['payload'])
-                    || !is_string($row['key_version'])
-                    || !is_int($row['format_version'])
-                ) {
-                    throw new VaultException();
-                }
-                $records[$row['token_hash']] = [
-                    'id' => $row['id'],
-                    'revoked_at' => $row['revoked_at'],
-                    'payload' => $row['payload'],
-                    'key_version' => $row['key_version'],
-                    'format_version' => $row['format_version'],
-                ];
+            foreach ($tags as $tag) {
+                $this->execute('INSERT INTO vault_blind_indexes (tag, vault_id) VALUES (?, ?)', [$tag, $id]);
             }
-        }
-
-        return $records;
+        });
     }
 
     public function revoke(string $id): void

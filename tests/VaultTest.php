@@ -59,7 +59,12 @@ function address_authorizer(): VaultAuthorizer
 /** @param (Closure(): void)|null $onDataKeyRead */
 function address_keys(?Closure $onDataKeyRead = null): VaultKeyProvider
 {
-    return new class($onDataKeyRead) implements VaultKeyProvider {
+    return new class($onDataKeyRead) implements App\Core\Cryptography\BlindIndexKeyProvider {
+        public function indexKey(): string
+        {
+            return str_repeat('i', times: 32);
+        }
+
         public function __construct(
             private readonly ?Closure $onDataKeyRead,
         ) {}
@@ -549,4 +554,133 @@ it('rejects issuance after the data key reaches its encryption limit across conn
         ->toThrow(VaultException::class)
         ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
+});
+
+function indexed_vault(PDO $pdo, ?VaultAuthorizer $authorizer = null): Vault
+{
+    $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city', 'building']);
+    $store = match ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
+        'mysql' => new App\Core\Storage\MysqlVaultStore($pdo, $schema),
+        default => new SqliteVaultStore($pdo, $schema),
+    };
+    return new Vault($store, $schema, $authorizer ?? address_authorizer(), address_keys());
+}
+
+describe('blind indexes', function (): void {
+    beforeEach(function (): void {
+        $this->pdo->exec(file_get_contents(__DIR__ . '/../example/migrations/002_blind_indexes.sql'));
+        $this->indexed = indexed_vault($this->pdo);
+    });
+
+    it('matches only the selected field exactly and excludes revoked and erased records', function (): void {
+        $a = $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => null]);
+        $b = $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => '別館']);
+        $this->indexed->issue($this->admin, ['city' => '中央区東', 'building' => '中央区']);
+        $reader = indexed_vault(open_vault_database($this->path));
+        expect($reader->searchExact($this->admin, 'city', '中央区'))
+            ->toHaveCount(2)
+            ->and($reader->searchExact($this->admin, 'building', ''))
+            ->toBe([]);
+        $this->indexed->revoke($this->admin, $a);
+        $matches = $reader->searchExact($this->admin, 'city', '中央区');
+        expect($matches)->toHaveCount(1)->and($matches[0]->read('building')->value)->toBe('別館');
+        $this->indexed->erase($this->admin, $b);
+        expect($reader->searchExact($this->admin, 'city', '中央区'))
+            ->toBe([])
+            ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
+            ->toBe(3);
+    });
+
+    it('removes tags even when erasing through an unindexed SQLite connection', function (): void {
+        $token = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
+        $connection = new PDO('sqlite:' . $this->path);
+        $connection->exec('PRAGMA foreign_keys = OFF');
+        address_vault($connection)->erase($this->admin, $token);
+        expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
+    });
+
+    it('separates tags by field and omits null values', function (): void {
+        $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '東京']);
+        $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
+        $tags = $this->pdo->query('SELECT tag FROM vault_blind_indexes')->fetchAll(PDO::FETCH_COLUMN);
+        expect($tags)->toHaveCount(3)->and(array_unique($tags))->toHaveCount(2)->and($tags)->not->toContain('東京');
+    });
+
+    it('rejects unauthorized or unconfigured searches even without hits', function (): void {
+        expect(fn() => $this->indexed->searchExact(new AccessContext('operator'), 'city', 'x'))
+            ->toThrow(VaultException::class)
+            ->and(fn() => $this->vault->searchExact($this->admin, 'city', 'x'))
+            ->toThrow(VaultException::class)
+            ->and(fn() => $this->indexed->searchExact($this->admin, 'unknown', 'x'))
+            ->toThrow(VaultException::class);
+    });
+
+    it('requires explicit full search permission even for a masked field', function (): void {
+        $policy = new class implements VaultAuthorizer {
+            public function authorize(AccessRequest $request): AccessDecision
+            {
+                return new AccessDecision(true, ['city' => Disclosure::Masked]);
+            }
+        };
+        $vault = indexed_vault($this->pdo, $policy);
+        expect(fn() => $vault->searchExact($this->admin, 'city', '東京'))->toThrow(VaultException::class);
+    });
+
+    it('checks row search and resolve permissions before decrypting and only discloses allowed fields', function (): void {
+        $ids = [];
+        foreach (['A', 'B', 'C'] as $building) {
+            $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => $building]);
+            $ids[] = $this->pdo->query('SELECT id FROM vault_tokens ORDER BY rowid DESC LIMIT 1')->fetchColumn();
+        }
+        $this->pdo
+            ->prepare("UPDATE address_vault SET payload = X'00' WHERE vault_id IN (?, ?)")
+            ->execute([$ids[0], $ids[1]]);
+        $policy = new class($ids) implements VaultAuthorizer {
+            public function __construct(
+                private array $ids,
+            ) {}
+
+            public function authorize(AccessRequest $request): AccessDecision
+            {
+                return match ($request->operation) {
+                    Operation::Search => new AccessDecision($request->vaultId !== $this->ids[0], [
+                        'city' => Disclosure::Full,
+                    ]),
+                    Operation::Resolve => new AccessDecision($request->vaultId !== $this->ids[1], [
+                        'building' => Disclosure::Full,
+                    ]),
+                    default => new AccessDecision(false),
+                };
+            }
+        };
+        $matches = indexed_vault($this->pdo, $policy)->searchExact($this->admin, 'city', '中央区');
+        expect($matches)
+            ->toHaveCount(1)
+            ->and($matches[0]->read('city')->disclosure)
+            ->toBe(Disclosure::Denied)
+            ->and($matches[0]->read('building')->value)
+            ->toBe('C');
+    });
+
+    it('rejects a false candidate after decrypting its actual value', function (): void {
+        $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
+        $tag = $this->pdo->query('SELECT tag FROM vault_blind_indexes')->fetchColumn();
+        $this->indexed->issue($this->admin, ['city' => '大阪', 'building' => null]);
+        $this->pdo->prepare('UPDATE vault_blind_indexes SET tag = ?')->execute([$tag]);
+        $matches = $this->indexed->searchExact($this->admin, 'city', '東京');
+        expect($matches)->toHaveCount(1)->and($matches[0]->read('city')->value)->toBe('東京');
+    });
+
+    it('rolls back the entire issue if index insertion fails', function (): void {
+        $this->pdo->exec(
+            "CREATE TRIGGER reject_tag BEFORE INSERT ON vault_blind_indexes BEGIN SELECT RAISE(ABORT, 'test'); END",
+        );
+        expect(fn() => $this->indexed->issue($this->admin, [
+            'city' => '東京',
+            'building' => null,
+        ]))->toThrow(VaultException::class);
+        foreach (['vault_tokens', 'address_vault', 'vault_blind_indexes'] as $table) {
+            expect((int) $this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
+        }
+    });
 });
