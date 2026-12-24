@@ -17,8 +17,7 @@
     },
     "autoload-dev": {
         "psr-4": {
-            "Azukari\\Example\\": "example/",
-            "Azukari\\PHPStan\\": "tools/phpstan/"
+            "Azukari\\Example\\": "example/"
         }
     },
     "config": {
