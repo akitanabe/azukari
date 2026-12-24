@@ -1,5 +1,5 @@
 {
-  "name": "Personal Data Vault Dev Container",
+  "name": "Azukari",
   "dockerComposeFile": "compose.yaml",
   "service": "app",
   "workspaceFolder": "/workspaces/personal-data-vault",
