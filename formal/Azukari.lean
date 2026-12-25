@@ -1,0 +1,1 @@
+import Azukari.Authorization.CanSearch

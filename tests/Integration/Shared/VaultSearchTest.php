@@ -74,6 +74,56 @@ it('requires explicit full search permission even for a masked field', function 
     expect(fn() => $search->searchExact($this->admin, 'city', '東京'))->toThrow(VaultException::class);
 });
 
+it('applies SPEC-SEARCH-001 at schema and row level', function (
+    string $_database,
+    bool $allowed,
+    ?Disclosure $permission,
+    bool $expected,
+): void {
+    $this->indexed->issue($this->admin, ['city' => '東京', 'building' => 'A']);
+    $fields = ['building' => Disclosure::Full];
+    if ($permission !== null) {
+        $fields['city'] = $permission;
+    }
+    $policy = new class(new AccessDecision($allowed, $fields)) implements VaultAuthorizer {
+        public bool $checkRow = true;
+
+        public function __construct(
+            private AccessDecision $decision,
+        ) {}
+
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            if ($request->operation === Operation::Search && ($request->vaultId !== null) === $this->checkRow) {
+                return $this->decision;
+            }
+
+            return new AccessDecision(true, ['city' => Disclosure::Full]);
+        }
+    };
+    $search = indexed_vault_search($this->pdo, $policy);
+    $lookup = fn() => $search->searchExact($this->admin, 'city', '東京');
+
+    expect($lookup())->toHaveCount($expected ? 1 : 0);
+
+    $policy->checkRow = false;
+    if (!$expected) {
+        expect($lookup)->toThrow(VaultException::class);
+        return;
+    }
+
+    expect($lookup())->toHaveCount(1);
+})->with([
+    'allowed, full' => [true, Disclosure::Full, true],
+    'allowed, masked' => [true, Disclosure::Masked, false],
+    'allowed, denied' => [true, Disclosure::Denied, false],
+    'allowed, missing' => [true, null, false],
+    'refused, full' => [false, Disclosure::Full, false],
+    'refused, masked' => [false, Disclosure::Masked, false],
+    'refused, denied' => [false, Disclosure::Denied, false],
+    'refused, missing' => [false, null, false],
+]);
+
 it('checks row search and resolve permissions before decrypting and only discloses allowed fields', function (): void {
     $ids = [];
     $buildings = ['A', 'B', 'C'];

@@ -8,6 +8,7 @@
       "extensions": [
         "DEVSENSE.phptools-vscode",
         "DEVSENSE.profiler-php-vscode",
+        "leanprover.lean4",
         "tamasfe.even-better-toml",
         "-bmewburn.vscode-intelephense-client",
         "-xdebug.php-debug",
@@ -25,5 +26,8 @@
     "source=${localEnv:HOME}/.codex,target=/home/vscode/.codex,type=bind",
     "source=${localEnv:HOME}/.config,target=/home/vscode/.config,type=bind"
   ],
-  "postCreateCommand": "npm install -g @openai/codex;"
+  "postCreateCommand": {
+    "codex": "npm install -g @openai/codex",
+    "lean": "cd formal && elan default \"$(cat lean-toolchain)\" && lake build"
+  }
 }
