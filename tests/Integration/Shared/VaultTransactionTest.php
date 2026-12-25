@@ -69,4 +69,4 @@ it('rolls back an indexed issue without the index migration and permits a retry 
         ->toHaveCount(1)
         ->and((int) $other->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
         ->toBe(2);
-});
+})->group('Azukari.Vault.Issue', 'Azukari.Storage.StorageConsistency', 'Azukari.Storage.EncryptionUsage');

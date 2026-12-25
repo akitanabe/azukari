@@ -56,11 +56,15 @@ it('leaves no token after rejected issuance', function (string $_database, strin
     expect(fn() => $this->vault->issue(new AccessContext($subject), $data))
         ->toThrow(VaultException::class)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
+        ->toBe(0)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_encryption_usage')->fetchColumn())
         ->toBe(0);
 })->with([
+    'invalid encoding' => ['admin', array_replace(sample_address(), ['city' => "\xFF"])],
+    'empty input' => ['admin', []],
     'invalid data' => ['admin', ['city' => '千代田区']],
     'unauthorized subject' => ['operator', sample_address()],
-]);
+])->group('Azukari.Vault.Issue', 'Azukari.Storage.EncryptionUsage');
 
 it('returns only the allowed disclosures and preserves the distinction between denied and null', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
