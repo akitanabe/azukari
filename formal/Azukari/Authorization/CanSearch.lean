@@ -1,3 +1,9 @@
+/-!
+# Azukari.Authorization.CanSearch
+
+[English](CanSearch.md) · [日本語](CanSearch.ja.md)
+-/
+
 namespace Azukari.Authorization
 
 inductive Disclosure where
@@ -6,7 +12,7 @@ inductive Disclosure where
   | denied
   deriving DecidableEq
 
-/-- SPEC-SEARCH-001. Only the requested field's Search permission matters. -/
+/-- Only the requested field's Search permission matters. -/
 def SearchPermitted (allowed : Bool) (field : Option Disclosure) : Prop :=
   allowed = true ∧ field = some .full
 

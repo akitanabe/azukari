@@ -72,9 +72,9 @@ it('requires explicit full search permission even for a masked field', function 
     };
     $search = indexed_vault_search($this->pdo, $policy);
     expect(fn() => $search->searchExact($this->admin, 'city', '東京'))->toThrow(VaultException::class);
-});
+})->group('Azukari.Authorization.CanSearch');
 
-it('applies SPEC-SEARCH-001 at schema and row level', function (
+it('requires full search permission at both schema and row levels', function (
     string $_database,
     bool $allowed,
     ?Disclosure $permission,
@@ -122,7 +122,7 @@ it('applies SPEC-SEARCH-001 at schema and row level', function (
     'refused, masked' => [false, Disclosure::Masked, false],
     'refused, denied' => [false, Disclosure::Denied, false],
     'refused, missing' => [false, null, false],
-]);
+])->group('Azukari.Authorization.CanSearch');
 
 it('checks row search and resolve permissions before decrypting and only discloses allowed fields', function (): void {
     $ids = [];
