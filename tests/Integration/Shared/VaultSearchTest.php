@@ -637,3 +637,51 @@ it('searches and discloses records using the payload format configured on the wr
         ->and(fn() => $this->search->searchExact($this->admin, 'city', '東京'))
         ->toThrow(VaultException::class);
 })->group('Azukari.Search.SearchFailure', 'Azukari.Record.PayloadVersion');
+
+it('applies the same resolve decision to search, single and duplicate batch reads', function (): void {
+    $token = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => 'A101']);
+    $policy = new class implements VaultAuthorizer {
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return match ($request->operation) {
+                Operation::Search => new AccessDecision(true, ['city' => Disclosure::Full]),
+                Operation::Resolve => new AccessDecision(true, ['building' => Disclosure::Masked]),
+                default => new AccessDecision(false),
+            };
+        }
+    };
+    $schema = new Schema(
+        'address',
+        ['city' => false, 'building' => true],
+        [
+            'building' => static fn(string $value): string => substr($value, offset: 0, length: 1) . '*',
+        ],
+        ['city', 'building'],
+    );
+    $store = vault_store($this->pdo, $schema);
+    $vault = new Vault($store, $schema, $policy, address_keys());
+    $search = new VaultSearch($store, $schema, $policy, address_keys());
+    $matches = $search->searchExact($this->admin, 'city', '東京');
+    $single = $vault->resolve($this->admin, $token);
+    $batch = $vault->resolveMany($this->admin, [$token, $token]);
+    $this->indexed->revoke($this->admin, $token);
+
+    expect($matches)
+        ->toHaveCount(1)
+        ->and($batch)
+        ->toHaveCount(2)
+        ->and($matches[0]->read('city')->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($matches[0]->read('city')->value)
+        ->toBeNull()
+        ->and($matches[0]->read('building')->disclosure)
+        ->toBe(Disclosure::Masked)
+        ->and($matches[0]->read('building')->value)
+        ->toBe('A*');
+    foreach ([$single, ...$batch] as $record) {
+        expect($record->read('city'))
+            ->toEqual($matches[0]->read('city'))
+            ->and($record->read('building'))
+            ->toEqual($matches[0]->read('building'));
+    }
+})->group('Azukari.Vault.ReadConsistency');

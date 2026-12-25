@@ -37,4 +37,4 @@ it('lets a new read observe a committed change while an earlier search is paused
 
     $pending->resume();
     expect($pending->getReturn())->toHaveCount(1);
-})->with(['revoke', 'erase'])->group('Azukari.Storage.ReadSnapshot');
+})->with(['revoke', 'erase'])->group('Azukari.Storage.ReadSnapshot', 'Azukari.Vault.ReadConsistency');
