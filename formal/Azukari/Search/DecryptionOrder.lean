@@ -57,6 +57,14 @@ theorem decrypt_attempted_iff (q : Query) (r : Candidate) (calls : Calls) :
   repeat' split
   all_goals simp_all [enter]
 
+theorem comparison_order (q : Query) (r : Candidate) (calls : Calls) :
+    let events := (inspect q r calls).1
+    (Event.compareField ∈ events ↔ Event.decrypt ∈ events ∧ calls.decryptOK = true) ∧
+    (Event.disclose ∈ events ↔ Event.compareField ∈ events ∧ ExactMatch (r.payload q.field) q.value) := by
+  simp only [← matches_exact_iff, inspect]
+  repeat' split
+  all_goals simp_all [enter]
+
 theorem disclosure_after_match (q : Query) (r : Candidate) (calls : Calls)
     (reached : Event.disclose ∈ (inspect q r calls).1) :
     Qualifies q r ∧ calls.decryptOK = true ∧

@@ -37,6 +37,31 @@ theorem key_requested_iff (r : Row) (key : String) :
     decrypt_attempted_iff, calls, bindCandidate, Eligible, SearchPermitted, FullSearch,
     searchDecision, vaultRequest, and_assoc]
 
+/-- A load error stops the visit before comparison. Only a match on the
+    decoded object reaches disclosure, even when validation then fails. -/
+theorem comparison_and_disclosure (r : Row) (stored : r ∈ db.rows) :
+    let events := (inspect (bindQuery scope p q) (bindCandidate scope p q r)
+      (calls scope db src rt nullable r.id)).1
+    let opens := Opens rt scope.schema r.id (db.versions r.id) (src.get r.id)
+    (Search.Event.compareField ∈ events ↔ Search.Event.decrypt ∈ events ∧ ∃ input, opens input) ∧
+    (Search.Event.disclose ∈ events ↔ Search.Event.compareField ∈ events ∧
+      ∃ input, opens input ∧ Matches input q) := by
+  intro events opens
+  obtain ⟨compare, disclose⟩ := comparison_order (bindQuery scope p q)
+    (bindCandidate scope p q r) (calls scope db src rt nullable r.id)
+  have compared : Search.Event.compareField ∈ events ↔
+      Search.Event.decrypt ∈ events ∧ ∃ input, opens input := by
+    simpa only [calls, Option.isSome_iff_exists, decode_eq_some_iff] using compare
+  refine ⟨compared, disclose.trans (and_congr_right fun reached => ?_)⟩
+  constructor
+  · intro hit
+    obtain ⟨input, ok⟩ := (compared.mp reached).2
+    exact ⟨input, ok, (field_match_iff ..).mp (by rw [src.same r stored input ok.2.2.2]; exact hit)⟩
+  · rintro ⟨input, ok, hit⟩
+    have value := (field_match_iff ..).mpr hit
+    rw [src.same r stored input ok.2.2.2] at value
+    exact value
+
 /-- Every authorized candidate must open, including false positives. Only
     an exact match needs to pass validation, including undisclosed fields. -/
 def CanVisit (r : Row) : Prop :=
