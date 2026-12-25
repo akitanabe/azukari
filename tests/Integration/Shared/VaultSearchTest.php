@@ -7,6 +7,8 @@ use Azukari\Core\Authorization\AccessDecision;
 use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
+use Azukari\Core\Cryptography\OpenSslPayloadCipher;
+use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Record;
 use Azukari\Core\Record\Schema;
@@ -280,6 +282,96 @@ it('reads a candidate data key only for active rows allowed by both operations',
     'revoked, resolve only' => [true, false, true, 0],
     'revoked, neither' => [true, false, false, 0],
 ])->group('Azukari.Search.CandidateEligibility');
+
+it('authorizes the same candidate before decryption and discloses only after a match', function (
+    string $_database,
+    string $scenario,
+    int $steps,
+): void {
+    $token = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
+    if ($scenario === 'revoked') {
+        $this->indexed->revoke($this->admin, $token);
+    }
+    if ($scenario === 'mismatch') {
+        // Reuse the original tag on a different payload, leaving just one candidate.
+        $tag = $this->pdo->query('SELECT tag FROM vault_blind_indexes')->fetchColumn();
+        $this->indexed->erase($this->admin, $token);
+        $this->indexed->issue($this->admin, ['city' => '大阪', 'building' => null]);
+        $this->pdo->prepare('UPDATE vault_blind_indexes SET tag = ?')->execute([$tag]);
+    }
+    $id = $this->pdo->query('SELECT id FROM vault_tokens')->fetchColumn();
+    $trace = new ArrayObject();
+    $policy = new class($trace, $scenario) implements VaultAuthorizer {
+        public function __construct(
+            private ArrayObject $trace,
+            private string $scenario,
+        ) {}
+
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            $stage = match ($request->operation) {
+                Operation::Search => $request->vaultId === null ? 'schema' : 'row',
+                Operation::Resolve => 'resolve',
+                default => throw new LogicException(),
+            };
+            $this->trace[] = [$stage, $request->vaultId];
+            return new AccessDecision($this->scenario !== $stage, [
+                'city' => $stage === 'resolve' ? Disclosure::Masked : Disclosure::Full,
+            ]);
+        }
+    };
+    $keys = address_keys(static function () use ($trace): void {
+        $trace[] = 'key';
+    });
+    $cipher = new class($trace) implements PayloadCipher {
+        public function __construct(
+            private ArrayObject $trace,
+        ) {}
+
+        public function formatVersion(): int
+        {
+            return new OpenSslPayloadCipher()->formatVersion();
+        }
+
+        public function encrypt(string $plaintext, string $key, string $aad): string
+        {
+            throw new LogicException();
+        }
+
+        public function decrypt(string $payload, string $key, string $aad): string
+        {
+            $this->trace[] = 'decrypt';
+            return new OpenSslPayloadCipher()->decrypt($payload, $key, $aad);
+        }
+    };
+    $mask = static function (string $value) use ($trace): string {
+        $trace[] = 'mask';
+        return '[' . $value . ']';
+    };
+    $schema = new Schema('address', ['city' => false, 'building' => true], ['city' => $mask], ['city', 'building']);
+    $search = new VaultSearch(vault_store($this->pdo, $schema), $schema, $policy, $keys, $cipher);
+    $lookup = fn() => $search->searchExact($this->admin, 'city', '東京');
+    $sequence = [['schema', null], ['row', $id], ['resolve', $id], 'key', 'decrypt', 'mask'];
+    $expected = array_slice($sequence, offset: 0, length: $steps);
+    if ($scenario === 'schema') {
+        expect($lookup)->toThrow(VaultException::class)->and($trace->getArrayCopy())->toBe($expected);
+        return;
+    }
+
+    $matches = $lookup();
+    expect($trace->getArrayCopy())->toBe($expected);
+    expect($matches)->toHaveCount($scenario === 'match' ? 1 : 0);
+    if ($scenario === 'match') {
+        expect($matches[0]->read('city')->value)->toBe('[東京]')->and($trace->getArrayCopy())->toBe($sequence);
+    }
+})->with([
+    'schema denied' => ['schema', 1],
+    'revoked' => ['revoked', 1],
+    'row search denied' => ['row', 2],
+    'resolve denied' => ['resolve', 3],
+    'false candidate' => ['mismatch', 5],
+    'exact match' => ['match', 6],
+])->group('Azukari.Search.DecryptionOrder');
 
 it('compares the decrypted field byte for byte even for identical index tags', function (
     string $_database,
