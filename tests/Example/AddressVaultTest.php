@@ -175,6 +175,27 @@ it('uses the field permissions decided when each address is resolved', function 
         ->toBe(Disclosure::Full);
 })->group('Azukari.Record.ReaderLifecycle');
 
+it('captures referenced grants by value before the first single or batch read', function (): void {
+    $authorizer = new class implements VaultAuthorizer {
+        public Disclosure $city = Disclosure::Denied;
+
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return new AccessDecision(true, ['city' => &$this->city]);
+        }
+    };
+    $token = $this->vault->issue($this->admin, sample_address());
+    $schema = AddressVault::schema();
+    $vault = new Vault(new SqliteVaultStore($this->pdo, $schema), $schema, $authorizer, address_keys());
+
+    $denied = $vault->resolve($this->admin, $token);
+    $authorizer->city = Disclosure::Full;
+    [$full] = $vault->resolveMany($this->admin, [$token]);
+    expect($denied->read('city')->disclosure)->toBe(Disclosure::Denied);
+    $authorizer->city = Disclosure::Denied;
+    expect($full->read('city')->value)->toBe('千代田区');
+})->group('Azukari.Record.ReaderLifecycle', 'Azukari.Vault.BatchEquivalence');
+
 it('distinguishes missing fields from stored nulls without revealing denied fields', function (): void {
     $oldSchema = new Schema('address', ['prefecture' => false, 'city' => false, 'street' => false]);
     $oldVault = new Vault(

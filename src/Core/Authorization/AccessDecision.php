@@ -8,9 +8,19 @@ use Azukari\Core\Record\Disclosure;
 
 final readonly class AccessDecision
 {
+    /** @var array<string, Disclosure> */
+    public array $fields;
+
     /** @param array<string, Disclosure> $fields */
     public function __construct(
         public bool $allowed,
-        public array $fields = [],
-    ) {}
+        array $fields = [],
+    ) {
+        // A readonly array can still contain references to mutable policy state.
+        $snapshot = [];
+        foreach ($fields as $field => $grant) {
+            $snapshot[$field] = $grant;
+        }
+        $this->fields = $snapshot;
+    }
 }

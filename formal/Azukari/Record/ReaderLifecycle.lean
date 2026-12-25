@@ -5,8 +5,9 @@ namespace Azukari.Record.ReaderLifecycle
 
 open Azukari.Authorization Azukari.Vault
 
-/-- Immutable request-scoped inputs to Record::read. Assume a stable schema and
-    successful masks that behave as their trusted functions when loading succeeds. -/
+/-- Immutable request-scoped inputs to Record::read. AccessDecision captures
+    the values of grants, even for PHP array entries held by reference. Assume
+    a stable schema and trusted masks when loading succeeds. -/
 structure Reader (ι : Type) where
   snapshot : Snapshot ι
   fields : List String
@@ -73,6 +74,24 @@ theorem captured_grants (ctx : Lookup) (db : TokenTable ι) (req : ReadRequest �
   obtain ⟨row, _, _, _, eq⟩ := (resolve_token_iff ..).mp resolved
   have grants : r.snapshot.permissions = req.grants r.snapshot.id := by rw [← eq]
   exact ⟨grants, by rw [← grants]; exact disclose_record_correct ..⟩
+
+/-- Two decisions for one token can differ. Each deferred read must use
+    that occurrence's grant on the same stored payload. -/
+theorem separate_grants (ctx : Lookup) (db : TokenTable ι) (a b : ReadRequest ι)
+    (same : b.token = a.token) (first second : Reader ι)
+    (ha : resolveToken ctx db a = some first.snapshot)
+    (hb : resolveToken ctx db b = some second.snapshot)
+    (key : String) (ka : key ∈ first.fields) (kb : key ∈ second.fields) :
+    let id := first.snapshot.id
+    let field := first.snapshot.payload key
+    (read first none key none).value = some (discloseField field (a.grants id key) (first.masks key)) ∧
+    (read second none key none).value = some (discloseField field (b.grants id key) (second.masks key)) := by
+  obtain ⟨x, ⟨hx, _⟩, _, _, sa⟩ := (resolve_token_iff ..).mp ha
+  obtain ⟨y, ⟨hy, _⟩, _, _, sb⟩ := (resolve_token_iff ..).mp hb
+  rw [same, hx] at hy
+  cases hy
+  rw [(first_read first key).1, (first_read second key).1]
+  simp [expected, ka, kb, ← sa, ← sb]
 
 /-- Subsequent reads, including reads of other fields, bypass decryption and masks. -/
 theorem cached_read (r : Reader ι) (view : Cache) (key : String) (failure : Option LoadFailure) :
