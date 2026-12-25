@@ -1,82 +1,79 @@
-import Azukari.Vault.History
+import Azukari.Vault.ReadConsistency
 
 namespace Azukari.Vault.ContinuedDenial
 
-open Azukari.Storage History IssueConsistency GuardedOperations
+open Azukari.Search Azukari.Storage History IssueConsistency GuardedOperations
 
-/-- Keep the lookup key and scope fixed. A revoked hash is occupied, but
-    erasure releases it. Only a successful reassignment matters, including
-    one to a different internal ID. Failed insertions may reuse the hash.
-    Non-reassignment is an external assumption on the later writes. The
-    store keeps no history of erased hashes. Held readers are unaffected. -/
-def NotReassigned (hash : String) (s : State) : List Write → Prop
+/-- The store keeps no history of erased hashes or IDs. Exclude successful
+    assignments of the selected identity in later writes. Failed insertions
+    (including collisions with a revoked token) are allowed. -/
+def Unassigned (p : String → String → Prop) (s : State) : List Write → Prop
   | [] => True
   | .insert a :: rest =>
-    (a.ctx.digest a.token = hash → (transition s.db { a with write.usage := s.usage }).issued = none) ∧
-    NotReassigned hash (History.issue s a) rest
-  | .modify c :: rest => NotReassigned hash (change s c) rest
+    (p (a.ctx.digest a.token) a.id → (transition s.db { a with write.usage := s.usage }).issued = none) ∧
+    Unassigned p (History.issue s a) rest
+  | .modify c :: rest => Unassigned p (change s c) rest
 
-private def Inactive (s : State) (hash : String) : Prop :=
-  ∀ r, s.db.table hash = some r → r.stored.status ≠ .active
+/-- Keep lookup keys fixed. Revocation leaves the hash occupied. Erasure
+    frees it, so continued denial assumes no new publication at that hash.
+    This restriction concerns fresh lookups only, never held readers. -/
+abbrev NotReassigned (hash : String) := Unassigned (fun h _ => h = hash)
 
-/-- A successful mutation removes an active lookup. No mutation can create one. -/
-private theorem change_inactive (s : State) (c : Change) (hash : String)
-    (blocked : Inactive s hash ∨ hash = c.ctx.digest c.token ∧
-      (changeRecord false c.ctx s.db.table c.token c.action c.policy c.stamp c.writes).2 = true) :
-    Inactive (change s c) hash := by
-  intro r found
-  rw [lookup_agrees] at found
-  rw [(mutation_boundary ..).2 rfl] at found blocked
-  unfold mutateToken at found blocked
-  cases atHash : fetch c.ctx s.db.table (c.ctx.digest c.token) with
+/-- A mutation cannot create an active row. -/
+private theorem active_before_change (s : State) (c : Change) (h : String) (r : IndexedQuery.Row)
+    (active : r.stored.status = .active) (seen : (change s c).db.table h = some r) :
+    s.db.table h = some r ∧
+    (h = c.ctx.digest c.token →
+      (changeRecord false c.ctx s.db.table c.token c.action c.policy c.stamp c.writes).2 = false) := by
+  rw [lookup_agrees] at seen
+  rw [(mutation_boundary ..).2 rfl] at seen ⊢
+  unfold mutateToken at seen ⊢
+  cases found : fetch c.ctx s.db.table (c.ctx.digest c.token) with
   | none =>
-    simp [atHash] at found blocked
-    exact blocked _ found
+    simp [found] at seen
+    exact ⟨seen, fun _ => rfl⟩
   | some old =>
-    simp only [atHash] at found blocked
     cases ok : (mutate old.id old.stored c.action c.policy c.stamp c.writes).2 with
     | false =>
-      simp [ok] at found blocked
-      exact blocked _ found
+      simp [found, ok] at seen
+      exact ⟨seen, fun _ => rfl⟩
     | true =>
-      by_cases same : hash = c.ctx.digest c.token
-      · simp only [ok, if_true, afterMutation, same] at found
-        split at found
+      simp only [found, ok, if_true, afterMutation] at seen
+      split at seen
+      · split at seen
         · contradiction
-        cases found
-        exact committed_inactive _ _ _ _ _ _ ok
-      · simp [ok, afterMutation, same] at found blocked
-        exact blocked _ found
+        cases seen
+        exact (committed_inactive _ _ _ _ _ _ ok active).elim
+      · exact ⟨seen, fun eq => by contradiction⟩
 
-private theorem stays_inactive (s : State) (hash : String) (later : List Write)
-    (blocked : Inactive s hash) (safe : NotReassigned hash s later) :
-    Inactive (later.foldl applyWrite s) hash := by
-  induction later generalizing s with
-  | nil => exact blocked
+private theorem active_before_writes (p : String → String → Prop) (ops : List Write)
+    (start : State) (safe : Unassigned p start ops) (h : String) (r : IndexedQuery.Row)
+    (matchKey : p h r.id)
+    (seen : (ops.foldl applyWrite start).db.table h = some r)
+    (active : r.stored.status = .active) : start.db.table h = some r := by
+  induction ops generalizing start with
+  | nil => exact seen
   | cons op rest ih =>
     cases op with
-    | modify m => exact ih _ (change_inactive _ _ _ (.inl blocked)) safe
+    | modify m => exact (active_before_change start m h r active (ih _ safe seen)).1
     | insert a =>
-      obtain ⟨unassigned, next⟩ := safe
-      apply ih _ _ next
-      let b : Attempt := { a with write.usage := s.usage }
-      have spec := transition_correct s.db b
-      intro r found
-      change (transition s.db b).records.table hash = some r at found
-      cases h : (transition s.db b).issued with
-      | none =>
-        rw [spec.rollback h] at found
-        exact blocked r found
-      | some t =>
-        have ok : (transition s.db b).issued.isSome = true := by rw [h]; rfl
-        have other : hash ≠ b.ctx.digest b.token := by
-          intro same
-          have rejected : (transition s.db b).issued = none := unassigned same.symm
-          rw [rejected] at h
+      obtain ⟨fresh, next⟩ := safe
+      let b : Attempt := { a with write.usage := start.usage }
+      have prior : (transition start.db b).records.table h = some r := ih _ next seen
+      have spec := transition_correct start.db b
+      cases t : (transition start.db b).issued with
+      | none => rwa [spec.rollback t] at prior
+      | some token =>
+        have published := spec.publish (by rw [t]; rfl)
+        simp only [Records.table, published.2.1, List.lookup_cons] at prior
+        split at prior
+        · rename_i eq
+          cases prior
+          have key : h = b.ctx.digest b.token := by simpa using eq
+          subst h
+          rw [show (transition start.db b).issued = none from fresh matchKey] at t
           contradiction
-        apply blocked r
-        simpa [Records.table, (spec.publish ok).2.1, List.lookup_cons, beq_eq_false_iff_ne.mpr other]
-          using found
+        · exact prior
 
 /-- Every fresh lookup using the original token and lookup keys still fails
     after any mix of writes, even with new grants or erasure after revocation.
@@ -89,19 +86,37 @@ theorem denied_after_writes (s : State) (c : Change)
     resolveToken c.ctx db req = none ∧
       ∀ batch, req ∈ batch → resolveBatch c.ctx db batch = none := by
   intro db
-  have blocked := stays_inactive _ _ _ (change_inactive s c _ (.inr ⟨rfl, committed⟩)) safe
   have denied : resolveToken c.ctx db req = none := by
     cases h : resolveToken c.ctx db req with
     | none => rfl
     | some snap =>
       obtain ⟨r, ⟨found, _⟩, active, _⟩ := (resolve_token_iff ..).mp h
       rw [same] at found
-      exact (blocked r found active).elim
+      have prior := active_before_writes _ _ _ safe _ r rfl found active
+      rw [(active_before_change s c _ r active prior).2 rfl] at committed
+      contradiction
   exact ⟨denied, fun batch mem => failed_lookup_aborts_batch _ _ batch mem denied⟩
 
+/-- The original ID stays inactive at every lookup hash, even if its
+    former hash is reassigned to another ID after erasure. Both resolve_token_iff
+    and IndexedQuery.hit_iff require an active row (ReadConsistency.stored
+    connects search rows to lookups on an invariant snapshot). -/
+theorem id_stays_inactive (s : State) (c : Change) (row : IndexedQuery.Row)
+    (ids : (s.db.rows.map TokenEntry.id).Nodup) (found : s.db.table (c.ctx.digest c.token) = some row)
+    (ok : (changeRecord false c.ctx s.db.table c.token c.action c.policy c.stamp c.writes).2 = true)
+    (ops : List Write) (safe : Unassigned (fun _ id => id = row.id) (change s c) ops)
+    (h : String) (r : IndexedQuery.Row) (same : r.id = row.id)
+    (seen : (ops.foldl applyWrite (change s c)).db.table h = some r) : r.stored.status ≠ .active := by
+  intro active
+  have prior := active_before_writes _ _ _ safe _ r same seen active
+  obtain ⟨earlier, blocked⟩ := active_before_change s c h r active prior
+  rw [blocked (ReadConsistency.same_hash s ids earlier found same)] at ok
+  contradiction
+
+private def original : IndexedQuery.Row := ⟨"a", [97], "v1", ⟨storedRows [], none⟩, fun _ => .bytes [65]⟩
+
 private def before : State :=
-  ⟨⟨[("old", ⟨"a", [97], "v1", ⟨storedRows [], none⟩, fun _ => .bytes [65]⟩)],
-      fun _ => ⟨"key", 1⟩⟩, fun _ => 1⟩
+  ⟨⟨[("old", original)], fun _ => ⟨"key", 1⟩⟩, fun _ => 1⟩
 
 private def revokeOld : Change :=
   ⟨⟨[97], "v1", fun _ => "old"⟩, ⟨List.replicate 64 97, (Token.valid_token_iff _).mp (by decide)⟩,
@@ -118,5 +133,14 @@ example (a : Attempt) (other : a.ctx.digest a.token ≠ "old") :
   intro req later after
   exact ⟨rfl, (denied_after_writes before revokeOld rfl later
     ⟨fun eq => (other eq).elim, trivial⟩ req rfl).1⟩
+
+/-- The later issue can have the old hash as long as the ID is different. -/
+example (a : Attempt) (fresh : a.id ≠ "a") (h : String) (r : IndexedQuery.Row)
+    (same : r.id = "a")
+    (seen : (History.issue (change before { revokeOld with action := .erase, writes := 2 }) a).db.table h =
+      some r) : r.stored.status ≠ .active :=
+  id_stays_inactive before { revokeOld with action := .erase, writes := 2 }
+    original (by decide) rfl rfl [.insert a]
+    ⟨fun eq => (fresh eq).elim, trivial⟩ h r same seen
 
 end Azukari.Vault.ContinuedDenial

@@ -96,6 +96,19 @@ theorem search_and_read {α : Type} (scope : Scope α) (p : Authorizer α String
       active, grant, rfl⟩
   exact ⟨snap, hit, batch_position s ctx _ snap hit, fun _ => rfl⟩
 
+/-- A live or revoked ID has at most one lookup hash in this snapshot. -/
+theorem same_hash (ids : (s.db.rows.map TokenEntry.id).Nodup)
+    {h k : String} {r row : IndexedQuery.Row} (left : s.db.table h = some r)
+    (right : s.db.table k = some row) (same : r.id = row.id) : h = k := by
+  rw [Records.rows, List.map_map, List.Nodup, List.pairwise_map] at ids
+  have distinct : ∀ ⦃x⦄, x ∈ s.db.entries → ∀ ⦃y⦄, y ∈ s.db.entries → x.2.id = y.2.id → x = y :=
+    List.Pairwise.forall_of_forall_of_flip (fun _ _ _ => rfl)
+      (ids.imp fun ne eq => False.elim (ne eq)) (ids.imp fun ne eq => False.elim (ne eq.symm))
+  have mem {k x} (atKey : s.db.table k = some x) : (k, x) ∈ s.db.entries := by
+    obtain ⟨_, _, eq, _⟩ := List.lookup_eq_some_iff.mp atKey
+    simp [eq]
+  exact congrArg Prod.fst (distinct (mem left) (mem right) same)
+
 /-- A committed write blocks the affected ID on all fresh paths, even if a
     search callback still holds the old candidates. Other IDs can still match.
     No assumption about the position of the failed lookup in a batch. -/
@@ -120,12 +133,6 @@ theorem committed_change (q : IndexedQuery) (inv : Invariant q s) (c : Change)
   refine ⟨failed, failed_lookup_aborts_batch _ _ _ member failed, ?_⟩
   have after : Invariant q current := preserve q s [.modify c] inv trivial
   have prior := ((lookup_iff ..).mp found).1
-  have ids := inv.ids
-  rw [Records.rows, List.map_map, List.Nodup, List.pairwise_map] at ids
-  have distinct : ∀ ⦃x⦄, x ∈ s.db.entries → ∀ ⦃y⦄, y ∈ s.db.entries →
-      x.2.id = y.2.id → x = y :=
-    List.Pairwise.forall_of_forall_of_flip (fun _ _ _ => rfl)
-      (ids.imp fun ne eq => False.elim (ne eq)) (ids.imp fun ne eq => False.elim (ne eq.symm))
   intro hit
   obtain ⟨r, mem, eq⟩ := List.mem_map.mp hit
   simp only [buffered, ReadSnapshot.drain_complete, ReadSnapshot.visible, Option.getD_none] at mem
@@ -138,9 +145,7 @@ theorem committed_change (q : IndexedQuery) (inv : Invariant q s) (c : Change)
     cases lookup
     exact committed_inactive _ _ _ _ _ _ ok expected.2.1
   next other =>
-    have equal := distinct ((lookup_member _ inv.hashes _ _).mp lookup)
-      ((lookup_member _ inv.hashes _ _).mp prior) eq
-    exact other (congrArg Prod.fst equal)
+    exact other (same_hash s inv.ids lookup prior eq)
 
 private def scope : Scope Nat := ⟨7, [97], ["city", "building"]⟩
 private def grants : Authorizer Nat String := fun a =>
