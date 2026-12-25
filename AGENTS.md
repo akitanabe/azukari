@@ -15,7 +15,7 @@ Keep these responsibilities separate. Azukari provides `Vault` and `VaultSearch`
 
 ## Formal Verification
 
-When adding a formal module or changing behavior covered by Lean, follow the [formal verification workflow](formal/README.md) ([日本語](formal/README.ja.md)). Treat the Lean specification as authoritative and use the full module name for Pest groups. Review dependent modules and PHP callers, then run the Lean build and conformance tests.
+When adding a formal module or changing behavior covered by Lean, follow the [formal verification workflow](formal/README.md) ([日本語](formal/README.ja.md)). Treat the Lean specification as authoritative and use the full module name for Pest groups. Review dependent modules and PHP callers to identify the affected proofs and tests.
 
 Choose module boundaries, proof techniques, work order, and internal refactors independently. Fix an unambiguous implementation defect after reproducing it with a failing test. Ask the user to decide ambiguous requirements, security design choices, or breaking public API changes before making the affected change. Continue independent work while waiting.
 
@@ -42,6 +42,12 @@ MySQL tests require PDO MySQL and `VAULT_MYSQL_TEST_DSN`, `VAULT_MYSQL_TEST_USER
 
 Follow the [mutation testing policy](docs/testing.md). Detect every Must mutation and maintain at least 90% after reviewed May Skip exclusions. Keep Should mutations in the denominator. Treat new survivors as Must until reviewed. Document each exclusion, recheck it when the contract changes, and report both raw and adjusted counts. A skipped test or timeout invalidates the run.
 
+## Verification Schedule
+
+- **For each change**, build the affected Lean modules and run the relevant Pest groups or test files. Intermediate commits can follow once these checks pass.
+- **Before completing the task**, consider all changes across its commits. Run the full Pest suite with SQLite and MySQL, PHPStan, and both Mago checks. Run the full Lean build and mutation tests at this stage, with the exceptions below.
+- **Lean-only changes** can skip mutation testing. **PHP-only changes** can skip the full Lean build if the specification is unaffected. For **documentation-only changes**, review the diff, links, and commands. Code checks are normally unnecessary.
+
 ## Commits and Pull Requests
 
-Run the Lean build, tests, and static checks before committing each verified requirement or related set of modules locally. Use a short imperative subject in English, such as “Split vault tests by behavior.” Push or open a pull request only when explicitly requested. Explain the motivation in the commit body when it needs context. In pull requests, summarize the behavior change, link the relevant issue when one exists, and list the checks you ran. Call out public API or migration changes and update both READMEs when user-facing examples change.
+Commit each requirement or related set of modules locally after the per-change checks pass. Use a short imperative subject in English, such as “Split vault tests by behavior.” Push or open a pull request only when explicitly requested. Explain the motivation in the commit body when it needs context. In pull requests, summarize the behavior change, link the relevant issue when one exists, and list the checks you ran. Call out public API or migration changes and update both READMEs when user-facing examples change.

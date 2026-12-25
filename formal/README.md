@@ -14,7 +14,7 @@ Write the requirement independently of the algorithm. Keep important invariants 
 
 Choose module boundaries, proof techniques, work order, and internal refactors as needed. When the implementation clearly violates an established requirement, reproduce it with a failing test and fix it. Ask the user before deciding an ambiguous requirement, changing a security policy, or breaking a public API. Continue work that does not depend on that decision.
 
-Commit each verified requirement or related set of modules locally after running the Lean build, tests, and static checks. Use a short imperative English subject. Push or open a pull request only on explicit request.
+Commit each verified requirement or related set of modules locally once the checks for that change pass. Reserve full verification for task completion. Use a short imperative English subject. Push or open a pull request only on explicit request.
 
 ## Add a module
 
@@ -27,23 +27,31 @@ Commit each verified requirement or related set of modules locally after running
 ## Change a requirement
 
 - Trace imports back to dependent modules and check PHP callers and tests. For example, a change to [CanSearch](Azukari/Authorization/CanSearch.md) affects both schema and row checks.
-- Change the Lean specification first. Run the build against the existing model, then update the model and rerun the proofs. Investigate failures before changing theorem statements.
+- Change the Lean specification first. Build the affected modules against the existing model, then update the model and rerun the proofs. Investigate failures before changing theorem statements.
 - Explain any lost guarantee or stronger assumption and its impact in the change description. Never weaken a claim just to make a proof pass. Review the specification, proofs, tests, and PHP changes together.
 
 ## What to document
 
 Use the full module name as the identifier. Add adjacent `<Module>.md` and `<Module>.ja.md` only when maintainers need context such as design rationale, security risks, or limits of the model. Update both languages together. Avoid copying decision tables, theorem lists, or import graphs by hand. Shared architectural context can live in the repository's `docs/` directory when needed.
 
-## Verify a change
+## For each change
 
-Use the [pinned Lean toolchain](lean-toolchain) and the [PHP dependencies](../README.md). Run these commands from the repository root, replacing the example group with the module under review.
+Use the [pinned Lean toolchain](lean-toolchain) and the [PHP dependencies](../README.md). Run these commands from the repository root, replacing the module name in both commands with the one under review.
 
 ```sh
-(cd formal && lake build)
+(cd formal && lake build Azukari.Authorization.CanSearch)
 vendor/bin/pest --group Azukari.Authorization.CanSearch
-vendor/bin/pest --testsuite=Integration
 ```
 
-Confirm that the group ran the expected cases. Check for unfinished proofs (`sorry`, `admit`) and avoid introducing new axioms. A successful build alone does not rule out placeholders. For PHP changes, also run the applicable [repository checks](../AGENTS.md).
+Confirm that the group ran the expected cases. Check for unfinished proofs (`sorry`, `admit`) and avoid introducing new axioms. A successful build alone does not rule out placeholders. Run any other Pest tests affected by the change.
 
 Run `bash formal/check-groups.sh` to compare module imports with the groups discovered by Pest and list cases outside those groups. When reviewing an existing test, assign a module only if the test exercises a property it models. Leave checks of external behavior ungrouped unless they also check a modeled property.
+
+## Before completing the task
+
+Apply the [repository checks](../AGENTS.md#verification-schedule) to the combined changes across all commits. Run the full Pest suite with SQLite and MySQL, PHPStan, and both Mago checks.
+
+- Run `(cd formal && lake build)` to check all proofs. You can skip this for PHP-only changes that leave the specification unchanged.
+- Run `composer test:mutation` following the [mutation testing policy](../docs/testing.md). You can skip this for Lean-only changes.
+
+For documentation-only changes, reviewing the diff, links, and commands is normally sufficient.
