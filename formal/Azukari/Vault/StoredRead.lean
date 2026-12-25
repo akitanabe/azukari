@@ -125,6 +125,55 @@ private theorem normalized_fields (w : IndexWrite String) (out : List (String ×
       exact bne_iff_ne.mpr (fun eq => member (eq.symm ▸ present))
     rw [if_neg absent, missing]
 
+/-- The encrypted row and the abstract TokenEntry describe the same payload.
+    This only relates field lookups when there is an object. No requirement
+    that opening, decoding or whole-object validation succeeds. As in
+    StoredRead, policy calls and masks return normally. -/
+structure Payloads (db : Records) where
+  get : String → Envelope
+  same : ∀ r ∈ db.rows, ∀ input, (get r.id).decoded = some input → field input = r.payload
+
+/-- A committed write supplies the envelope for exactly the fresh ID.
+    The payload agreement for this row follows from normalization. -/
+def Payloads.afterIssue {s : History.State} (src : Payloads s.db) (a : Attempt)
+    (fresh : a.id ∉ s.db.rows.map TokenEntry.id)
+    (issued : (transition s.db { a with write.usage := s.usage }).issued.isSome = true) :
+    Payloads (History.issue s a).db where
+  get id := if id = a.id then issuedEnvelope a else src.get id
+  same := by
+    intro r member input decoded
+    have spec := transition_correct s.db { a with write.usage := s.usage }
+    simp only [History.issue, Records.rows, (spec.publish issued).2.1, List.map_cons,
+      List.mem_cons] at member
+    rcases member with rfl | old
+    · obtain ⟨out, norm⟩ := (spec.commit_iff.mp issued).1.1.2.2.1
+      simp only [newRow, if_true, issuedEnvelope, Option.some.injEq] at decoded
+      subst input
+      exact normalized_fields a.write out norm
+    · have other : r.id ≠ a.id := fun h => fresh (List.mem_map.mpr ⟨r, old, h⟩)
+      rw [if_neg other] at decoded
+      exact src.same r old input decoded
+
+/-- After successful batch resolution a failed first load is local to its
+    reader. This includes unsupported formats, missing keys and invalid fields. -/
+theorem independent_reads (db : Records) (src : Payloads db) (ctx : Lookup)
+    (a b : ReadRequest String) (x y : Snapshot String)
+    (first : resolveToken ctx db.table a = some x) (second : resolveToken ctx db.table b = some y)
+    (unique : fields.Nodup)
+    (bad : ¬∃ input, Readable rt ctx.schema (src.get x.id) (capture db.versions x) fields nullable input)
+    (input : FieldMap)
+    (good : Readable rt ctx.schema (src.get y.id) (capture db.versions y) fields nullable input) :
+    let view := discloseRecord fields (field input) y.permissions masks
+    resolveBatch ctx db.table [a, b] = some [x, y] ∧
+    readStored rt ctx.schema (src.get x.id) (capture db.versions x) fields nullable masks key none =
+      ⟨none, none, true⟩ ∧
+    readStored rt ctx.schema (src.get y.id) (capture db.versions y) fields nullable masks key none =
+      ⟨view.lookup key, some view, true⟩ := by
+  have batch := batch_equivalent ctx db.table [a, b]
+  unfold EquivalentBatch at batch
+  exact ⟨by simp [batch, List.mapM_cons, first, second],
+    failed_read _ _ _ _ _ _ _ _ unique bad, first_read_ok _ _ _ _ _ _ _ _ unique input good⟩
+
 /-- With the same schema and token provider, successful issue supplies both
     the exact context and a valid object for a newly authorized reader.
     Compatibility and historical key availability are checked at read time. -/

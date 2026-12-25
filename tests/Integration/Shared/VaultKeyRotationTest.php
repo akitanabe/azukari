@@ -56,4 +56,4 @@ it('fails only the old record read when the old data key is unavailable', functi
     [$old, $new] = $this->rotated->resolveMany($this->admin, [$this->oldToken, $this->newToken]);
 
     expect(fn() => $old->read('city'))->toThrow(VaultException::class)->and($new->read('city')->value)->toBe('大阪市');
-})->group('Azukari.Record.PayloadVersion');
+})->group('Azukari.Record.PayloadVersion', 'Azukari.Vault.StoredRead');

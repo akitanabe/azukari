@@ -27,7 +27,7 @@ it('charges one attempt and exposes the committed record through both lookup and
         ->toHaveCount(1)
         ->and($matches[0]->read('building')->value)
         ->toBe('本館');
-})->group('Azukari.Vault.IndexedIssue', 'Azukari.Vault.IssueConsistency');
+})->group('Azukari.Vault.IndexedIssue', 'Azukari.Vault.IssueConsistency', 'Azukari.Vault.StoredSearch');
 
 it('retains only the reservation when a token hash is already taken', function (
     string $_database,

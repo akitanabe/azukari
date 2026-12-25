@@ -685,3 +685,47 @@ it('applies the same resolve decision to search, single and duplicate batch read
             ->toEqual($matches[0]->read('building'));
     }
 })->group('Azukari.Vault.ReadConsistency');
+
+it('checks the format of an authorized false candidate before comparison and discards earlier hits', function (): void {
+    $schema = indexed_schema();
+    $store = vault_store($this->pdo, $schema);
+    $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
+    $writer = new Vault($store, $schema, address_authorizer(), address_keys(), alternate_payload_cipher());
+    $writer->issue($this->admin, ['city' => '大阪', 'building' => null]);
+
+    // Make the first ID a real hit and the second a false candidate, regardless of random ID order.
+    [$first, $second] = $this->pdo
+        ->query('SELECT i.vault_id, i.tag, p.format_version FROM vault_blind_indexes i
+         JOIN address_vault p ON p.vault_id = i.vault_id ORDER BY i.vault_id')
+        ->fetchAll(PDO::FETCH_ASSOC);
+    $this->pdo
+        ->prepare('INSERT INTO vault_blind_indexes (tag, vault_id) VALUES (?, ?)')
+        ->execute([$first['tag'], $second['vault_id']]);
+    $city = $first['format_version'] === 1 ? '東京' : '大阪';
+    $cipher = $first['format_version'] === 1 ? new OpenSslPayloadCipher() : alternate_payload_cipher();
+
+    $admin = address_authorizer();
+    $policy = $this->createStub(VaultAuthorizer::class);
+    $policy
+        ->method('authorize')
+        ->willReturnCallback(static function (AccessRequest $request) use ($second, $admin): AccessDecision {
+            if ($request->operation === Operation::Resolve && $request->vaultId === $second['vault_id']) {
+                return new AccessDecision(false);
+            }
+            return $admin->authorize($request);
+        });
+    $reads = 0;
+    $keys = address_keys(static function () use (&$reads): void {
+        ++$reads;
+    });
+    $restricted = new VaultSearch($store, $schema, $policy, $keys, $cipher);
+    $unrestricted = new VaultSearch($store, $schema, $admin, $keys, $cipher);
+    $matches = $restricted->searchExact($this->admin, 'city', $city);
+    expect($matches)->toHaveCount(1)->and($matches[0]->read('city')->value)->toBe($city)->and($reads)->toBe(1);
+
+    $reads = 0;
+    expect(fn() => $unrestricted->searchExact($this->admin, 'city', $city))
+        ->toThrow(VaultException::class)
+        ->and($reads)
+        ->toBe(1);
+})->group('Azukari.Vault.StoredSearch');

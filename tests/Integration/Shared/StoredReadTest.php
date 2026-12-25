@@ -43,7 +43,7 @@ it('binds issuance, lazy loading and search to the same stored payload context',
         ->toHaveCount(1)
         ->and($contexts)
         ->toBe([['encrypt', $context], ['decrypt', $context], ['decrypt', $context]]);
-})->group('Azukari.Vault.StoredRead');
+})->group('Azukari.Vault.StoredRead', 'Azukari.Vault.StoredSearch');
 
 it('retries a missing historical key on the same reader and caches only successful disclosures', function (): void {
     $original = address_keys();
@@ -79,4 +79,4 @@ it('retries a missing historical key on the same reader and caches only successf
         ->toBe('本館')
         ->and($matches[0]->read('building'))
         ->toEqual($held->read('building'));
-})->group('Azukari.Vault.StoredRead');
+})->group('Azukari.Vault.StoredRead', 'Azukari.Vault.StoredSearch');

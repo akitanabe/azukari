@@ -25,7 +25,7 @@ private theorem lookup_member (es : List Entry) (unique : (es.map Prod.fst).Nodu
       simp [absent, eq_comm]
     simp [List.lookup_cons, beq_eq_false_iff_ne.mpr eq, ih tail, eq]
 
-private theorem stored {q : IndexedQuery} (inv : Invariant q s) (r : IndexedQuery.Row) :
+theorem stored {q : IndexedQuery} (inv : Invariant q s) (r : IndexedQuery.Row) :
     r ∈ s.db.rows ↔ ∃ h, s.db.table h = some r := by
   simp only [Records.rows, List.mem_map, Records.table, lookup_member _ inv.hashes]
   constructor

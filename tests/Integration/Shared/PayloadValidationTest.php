@@ -34,7 +34,7 @@ it('rejects a matching record with an invalid hidden field on read and aborts th
         ->toThrow(VaultException::class)
         ->and(fn() => $this->search->searchExact($this->admin, 'city', '東京'))
         ->toThrow(VaultException::class);
-})->group('Azukari.Record.PayloadValidation', 'Azukari.Search.SearchFailure');
+})->group('Azukari.Record.PayloadValidation', 'Azukari.Vault.StoredSearch', 'Azukari.Search.SearchFailure');
 
 it('skips disclosure validation for a nonmatch without losing an authorized match', function (): void {
     $this->writer->issue($this->admin, ['city' => '東京', 'building' => '本館']);
@@ -50,7 +50,7 @@ it('skips disclosure validation for a nonmatch without losing an authorized matc
         ->toBe('東京')
         ->and($matches[0]->read('building')->disclosure)
         ->toBe(Disclosure::Denied);
-})->group('Azukari.Record.PayloadValidation', 'Azukari.Search.DecryptionOrder');
+})->group('Azukari.Record.PayloadValidation', 'Azukari.Vault.StoredSearch', 'Azukari.Search.DecryptionOrder');
 
 it('discloses a newly required field as missing in older records on both read paths', function (): void {
     $old = new Schema('address', ['city' => false], blindIndexes: ['city']);
@@ -69,4 +69,4 @@ it('discloses a newly required field as missing in older records on both read pa
         ->toHaveCount(1)
         ->and($matches[0]->read('building'))
         ->toEqual($resolved);
-})->group('Azukari.Record.PayloadValidation', 'Azukari.Record.DiscloseField');
+})->group('Azukari.Record.PayloadValidation', 'Azukari.Vault.StoredSearch', 'Azukari.Record.DiscloseField');
