@@ -174,9 +174,13 @@ The PDO stores use a payload table named `<schema>_vault` for each schema. Migra
 
 ```sh
 vendor/bin/pest
+vendor/bin/pest --testsuite=Unit
+vendor/bin/pest --testsuite=Integration
 vendor/bin/phpstan analyse
 vendor/bin/mago fmt --check src example tests
 vendor/bin/mago lint src example tests
 ```
 
-The [MySQL integration tests](tests/MysqlVaultStoreTest.php) run when `VAULT_MYSQL_TEST_DSN` is set. Use an empty test database and supply `VAULT_MYSQL_TEST_USER` and `VAULT_MYSQL_TEST_PASSWORD`. The tests create and drop tables.
+The Unit suite runs without a database. Integration includes SQLite, the AddressVault example, and MySQL when configured.
+
+The [MySQL integration tests](tests/Integration/Mysql/MysqlVaultStoreTest.php) run when `VAULT_MYSQL_TEST_DSN` is set. Use an empty test database and supply `VAULT_MYSQL_TEST_USER` and `VAULT_MYSQL_TEST_PASSWORD`. The tests create and drop tables.

@@ -72,7 +72,7 @@ it('rejects a batch when any token is missing, revoked, or unauthorized', functi
 
 it('resolves a SQLite batch across multiple lookups', function (): void {
     $pdo = open_vault_database(':memory:');
-    $pdo->exec(file_get_contents(__DIR__ . '/../../example/migrations/001_address.sql'));
+    $pdo->exec(file_get_contents(__DIR__ . '/../../../example/migrations/001_address.sql'));
     $vault = address_vault($pdo);
     $tokens = [];
     for ($position = 0; $position < 501; ++$position) {

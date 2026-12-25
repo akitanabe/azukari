@@ -13,7 +13,7 @@ use Azukari\Core\VaultSearch;
 use Azukari\Example\AddressVault;
 
 beforeEach(function (): void {
-    $this->pdo->exec(file_get_contents(__DIR__ . '/../../example/migrations/002_blind_indexes.sql'));
+    $this->pdo->exec(file_get_contents(__DIR__ . '/../../../example/migrations/002_blind_indexes.sql'));
     $this->indexed = indexed_vault($this->pdo);
     $this->search = indexed_vault_search($this->pdo);
 });

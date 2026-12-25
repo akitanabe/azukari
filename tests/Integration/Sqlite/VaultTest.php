@@ -73,14 +73,15 @@ it('rejects a store configured for a different schema', function (): void {
     expect(fn() => address_vault($this->pdo, store: $store))->toThrow(VaultException::class);
 });
 
-it('rejects invalid data and unauthorized issuance without creating a token', function (): void {
-    expect(fn() => $this->vault->issue($this->admin, ['city' => '千代田区']))
-        ->toThrow(VaultException::class)
-        ->and(fn() => $this->vault->issue(new AccessContext('operator'), sample_address()))
+it('leaves no token after rejected issuance', function (string $subject, array $data): void {
+    expect(fn() => $this->vault->issue(new AccessContext($subject), $data))
         ->toThrow(VaultException::class)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
         ->toBe(0);
-});
+})->with([
+    'invalid data' => ['admin', ['city' => '千代田区']],
+    'unauthorized subject' => ['operator', sample_address()],
+]);
 
 it('returns only the allowed disclosures and preserves the distinction between denied and null', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -101,9 +102,13 @@ it('returns only the allowed disclosures and preserves the distinction between d
         ->and($result->read('building')->disclosure)
         ->toBe(Disclosure::Denied)
         ->and($this->vault->resolve($this->admin, $token)->read('building')->disclosure)
-        ->toBe(Disclosure::Full)
-        ->and(fn() => $this->vault->resolve(new AccessContext('stranger'), $token))
-        ->toThrow(VaultException::class);
+        ->toBe(Disclosure::Full);
+});
+
+it('rejects resolution by an unauthorized subject', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+
+    expect(fn() => $this->vault->resolve(new AccessContext('stranger'), $token))->toThrow(VaultException::class);
 });
 
 it('fails closed when stored ciphertext fails authentication', function (): void {

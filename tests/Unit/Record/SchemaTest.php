@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\DisclosureValue;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\ValueState;
+use Azukari\Core\VaultException;
+
+it('requires each blind index to name a distinct schema field', function (array $indexes): void {
+    expect(fn() => new Schema('address', ['city' => false], blindIndexes: $indexes))->toThrow(VaultException::class);
+})->with([
+    'unknown field' => [['country']],
+    'duplicate field' => [['city', 'city']],
+]);
+
+it('normalizes fields in schema order and preserves explicit nulls', function (): void {
+    $schema = new Schema('address', ['city' => false, 'building' => true]);
+
+    expect($schema->normalize(['building' => null, 'city' => '東京']))->toBe(['city' => '東京', 'building' => null]);
+});
+
+it('rejects invalid input at issuance', function (mixed $input): void {
+    $schema = new Schema('address', ['city' => false, 'building' => true]);
+
+    expect(fn() => $schema->normalize($input))->toThrow(VaultException::class);
+})->with([
+    'non-array' => ['東京'],
+    'missing nullable field' => [['city' => '東京']],
+    'unknown field' => [['city' => '東京', 'building' => null, 'country' => '日本']],
+    'null in a required field' => [['city' => null, 'building' => null]],
+    'non-string value' => [['city' => '東京', 'building' => 123]],
+]);
+
+it('distinguishes missing fields from explicit nulls on disclosure', function (Disclosure $permission): void {
+    $schema = new Schema('address', ['building' => true], ['building' => static fn(string $value): string => '***']);
+    $permissions = ['building' => $permission];
+
+    expect($schema->disclose([], $permissions)['building'])
+        ->toEqual(new DisclosureValue($permission, ValueState::Missing))
+        ->and($schema->disclose(['building' => null], $permissions)['building'])
+        ->toEqual(new DisclosureValue($permission, ValueState::Present));
+})->with([Disclosure::Full, Disclosure::Masked]);
+
+it('applies the configured mask only for masked disclosure', function (): void {
+    $schema = new Schema(
+        'address',
+        ['city' => false],
+        ['city' => static fn(string $value): string => $value[0] . '***'],
+    );
+    $payload = ['city' => 'Tokyo'];
+
+    expect($schema->disclose($payload, ['city' => Disclosure::Masked])['city'])
+        ->toEqual(new DisclosureValue(Disclosure::Masked, ValueState::Present, 'T***'))
+        ->and($schema->disclose($payload, ['city' => Disclosure::Full])['city'])
+        ->toEqual(new DisclosureValue(Disclosure::Full, ValueState::Present, 'Tokyo'));
+});
+
+it('hides both value and presence when disclosure is denied', function (array $permissions): void {
+    $schema = new Schema('address', ['city' => true]);
+    $denied = new DisclosureValue(Disclosure::Denied, ValueState::Unavailable);
+
+    expect($schema->disclose(['city' => '東京'], $permissions)['city'])
+        ->toEqual($denied)
+        ->and($schema->disclose(['city' => null], $permissions)['city'])
+        ->toEqual($denied)
+        ->and($schema->disclose([], $permissions)['city'])
+        ->toEqual($denied);
+})->with([
+    'implicit denial' => [[]],
+    'explicit denial' => [['city' => Disclosure::Denied]],
+    'no mask configured' => [['city' => Disclosure::Masked]],
+]);

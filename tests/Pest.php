@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Azukari\Core\Authorization\AccessContext;
 
 pest()
-    ->in('Sqlite')
+    ->in('Integration/Sqlite', 'Example')
     ->beforeEach(function (): void {
         $this->path = tempnam(sys_get_temp_dir(), prefix: 'vault-test-');
         $this->pdo = open_vault_database($this->path);

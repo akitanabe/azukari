@@ -28,8 +28,8 @@ beforeEach(function (): void {
     $this->admin = new AccessContext('admin');
     $this->vault = address_vault($this->pdo, new MysqlVaultStore($this->pdo, AddressVault::schema()));
 
-    $migration = file_get_contents(__DIR__ . '/../example/migrations/mysql/001_address.sql');
-    $migration .= file_get_contents(__DIR__ . '/../example/migrations/mysql/002_blind_indexes.sql');
+    $migration = file_get_contents(__DIR__ . '/../../../example/migrations/mysql/001_address.sql');
+    $migration .= file_get_contents(__DIR__ . '/../../../example/migrations/mysql/002_blind_indexes.sql');
     foreach (explode(';', $migration) as $sql) {
         $sql = trim($sql);
         if ($sql === '') {

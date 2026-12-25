@@ -174,9 +174,13 @@ PDO ストアはスキーマごとに `<スキーマ名>_vault` という本体�
 
 ```sh
 vendor/bin/pest
+vendor/bin/pest --testsuite=Unit
+vendor/bin/pest --testsuite=Integration
 vendor/bin/phpstan analyse
 vendor/bin/mago fmt --check src example tests
 vendor/bin/mago lint src example tests
 ```
 
-[MySQL 結合テスト](tests/MysqlVaultStoreTest.php) は `VAULT_MYSQL_TEST_DSN` を設定すると実行されます。テスト中にテーブルを作成・削除するため、空のテスト専用 DB を指定し、`VAULT_MYSQL_TEST_USER` と `VAULT_MYSQL_TEST_PASSWORD` を設定してください。
+Unit は DB を使わずに実行できます。Integration には SQLite と AddressVault の実装例に加え、接続設定がある場合は MySQL のテストも含まれます。
+
+[MySQL 結合テスト](tests/Integration/Mysql/MysqlVaultStoreTest.php) は `VAULT_MYSQL_TEST_DSN` を設定すると実行されます。テスト中にテーブルを作成・削除するため、空のテスト専用 DB を指定し、`VAULT_MYSQL_TEST_USER` と `VAULT_MYSQL_TEST_PASSWORD` を設定してください。

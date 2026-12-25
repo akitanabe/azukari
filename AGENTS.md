@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-Azukari is a PHP library for storing and selectively disclosing confidential records. The Composer namespace `Azukari\` maps to `src/`. The library APIs live in `src/Core/`, with supporting code in `Authorization/`, `Cryptography/`, `Record/`, and `Storage/`. Keep application-specific schemas, wrappers, and migrations in `example/`. SQLite tests live in `tests/Sqlite/`, and MySQL integration tests live in `tests/MysqlVaultStoreTest.php`.
+Azukari is a PHP library for storing and selectively disclosing confidential records. The Composer namespace `Azukari\` maps to `src/`. The library APIs live in `src/Core/`, with supporting code in `Authorization/`, `Cryptography/`, `Record/`, and `Storage/`. Keep application-specific schemas, wrappers, and migrations in `example/`. Keep database-free tests in `tests/Unit/`. Database integration tests live in `tests/Integration/Sqlite/` and `tests/Integration/Mysql/`. The Integration suite also includes SQLite-backed application examples in `tests/Example/`.
 
 ## Design Responsibilities
 
@@ -18,7 +18,7 @@ Keep these responsibilities separate. Azukari provides `Vault` and `VaultSearch`
 Use PHP 8.5 or later with Composer, OpenSSL, PDO, and PDO SQLite. The dev container in `.devcontainer/` also provides a MySQL service for integration testing.
 
 - `composer install` installs dependencies and development tools.
-- `vendor/bin/pest` runs the test suite. Add `tests/Sqlite` to run SQLite tests only.
+- `vendor/bin/pest` runs the test suite. Select a suite with `--testsuite=Unit` or `--testsuite=Integration`. Pass `tests/Integration/Sqlite tests/Example` to run all SQLite tests.
 - `vendor/bin/phpstan analyse` checks `src/` and `example/` at the configured maximum level.
 - `vendor/bin/mago fmt --check src example tests` checks formatting. Drop `--check` to apply it.
 - `vendor/bin/mago lint src example tests` runs lint checks.
