@@ -15,6 +15,7 @@ it('leaves the caller transaction and its pending writes intact', function (
         'issue' => fn() => $this->vault->issue($this->admin, sample_address()),
         'resolve' => fn() => $this->vault->resolve($this->admin, $token),
         'resolveMany' => fn() => $this->vault->resolveMany($this->admin, [$token]),
+        'empty batch' => fn() => $this->vault->resolveMany($this->admin, []),
         'revoke' => fn() => $this->vault->revoke($this->admin, $token),
         'erase' => fn() => $this->vault->erase($this->admin, $token),
     };
@@ -40,7 +41,10 @@ it('leaves the caller transaction and its pending writes intact', function (
         ->toBe(1)
         ->and(address_vault($other)->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
-})->with(['issue', 'resolve', 'resolveMany', 'revoke', 'erase']);
+    expect($this->vault->resolveMany($this->admin, []))->toBe([]);
+})->with(['issue', 'resolve', 'resolveMany', 'empty batch', 'revoke', 'erase'])->group(
+    'Azukari.Storage.TransactionBoundary',
+);
 
 it('rolls back an indexed issue without the index migration and permits a retry after migration', function (): void {
     $writer = indexed_vault($this->pdo);

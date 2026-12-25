@@ -18,7 +18,7 @@ it('rolls back issuance and retains the encryption attempt when the payload writ
     $this->pdo->exec('ALTER TABLE address_vault DROP CHECK reject_payload');
     $token = $this->vault->issue($this->admin, sample_address());
     expect($this->vault->resolve($this->admin, $token)->read('city')->value)->toBe('千代田区');
-});
+})->group('Azukari.Storage.StorageConsistency', 'Azukari.Storage.EncryptionUsage');
 
 it('enforces the encryption attempt limit with MySQL found rows enabled', function (): void {
     $otherConnection = $this->database->connect([Pdo\Mysql::ATTR_FOUND_ROWS => true]);
@@ -31,7 +31,7 @@ it('enforces the encryption attempt limit with MySQL found rows enabled', functi
         ->toThrow(VaultException::class)
         ->and((int) $this->pdo->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
         ->toBe(16_777_216);
-});
+})->group('Azukari.Storage.EncryptionUsage');
 
 it('rejects a connection with autocommit disabled', function (): void {
     $connection = $this->database->connect([PDO::ATTR_AUTOCOMMIT => false]);

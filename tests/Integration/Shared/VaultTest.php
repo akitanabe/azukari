@@ -110,7 +110,16 @@ it('rejects issuance after the data key reaches its encryption limit across conn
         ->toThrow(VaultException::class)
         ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
-})->group('encryption-limit');
+    expect($this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())->toBe(1);
+    $store = vault_store($this->pdo, indexed_schema());
+    $store->reserveEncryptionAttempt('data-2');
+    $store->reserveEncryptionAttempt('data-2');
+    expect(
+        $this->pdo
+            ->query('SELECT key_version, attempts FROM vault_encryption_usage ORDER BY key_version')
+            ->fetchAll(PDO::FETCH_KEY_PAIR),
+    )->toBe(['data-1' => 16_777_216, 'data-2' => 2]);
+})->group('encryption-limit', 'Azukari.Storage.EncryptionUsage');
 
 it('rejects a store connection that would silently ignore SQL failures', function (): void {
     $connection = $this->database->connect();

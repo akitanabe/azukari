@@ -251,13 +251,27 @@ it('rejects a false candidate after decrypting its actual value', function (): v
 })->group('Azukari.Search.MatchesExact');
 
 it('rejects searches inside a caller transaction', function (): void {
+    $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
     $this->pdo->beginTransaction();
     try {
-        expect(fn() => $this->search->searchExact($this->admin, 'city', '東京'))->toThrow(VaultException::class);
+        $this->pdo->exec('UPDATE vault_encryption_usage SET attempts = 7');
+        expect(fn() => $this->search->searchExact($this->admin, 'city', '東京'))
+            ->toThrow(VaultException::class)
+            ->and($this->pdo->inTransaction())
+            ->toBeTrue()
+            ->and((int) $this->pdo->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
+            ->toBe(7);
     } finally {
-        $this->pdo->rollBack();
+        if ($this->pdo->inTransaction()) {
+            $this->pdo->rollBack();
+        }
     }
-});
+
+    expect((int) $this->pdo->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
+        ->toBe(1)
+        ->and($this->search->searchExact($this->admin, 'city', '東京'))
+        ->toHaveCount(1);
+})->group('Azukari.Storage.TransactionBoundary');
 
 it('finds indexed records across connections and removes their tags on erasure', function (): void {
     $token = $this->indexed->issue($this->admin, ['city' => '千代田区', 'building' => '本館']);

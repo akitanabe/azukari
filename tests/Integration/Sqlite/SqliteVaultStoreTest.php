@@ -20,7 +20,7 @@ it('rejects a read that would reuse a caller transaction snapshot from before re
         ->toBeTrue();
 
     $reader->rollBack();
-});
+})->group('Azukari.Storage.TransactionBoundary');
 
 it('rolls back both issuance and erasure when a storage write fails', function (): void {
     $this->pdo->exec(
@@ -42,7 +42,7 @@ it('rolls back both issuance and erasure when a storage write fails', function (
         ->toThrow(VaultException::class)
         ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
-});
+})->group('Azukari.Storage.StorageConsistency');
 
 it('resolves a SQLite batch across multiple lookups', function (): void {
     $pdo = new PDO('sqlite::memory:');
@@ -107,3 +107,37 @@ it('rejects an invalid column type even when every other stored value is valid',
 
     expect(fn() => $store->findRecord('hash', 'token-1'))->toThrow(VaultException::class);
 })->with(['id', 'revoked_at', 'payload', 'key_version', 'format_version']);
+
+it('keeps indexed writes atomic while retaining charges for failed attempts', function (): void {
+    $this->database->migrateIndexes($this->pdo);
+    $vault = indexed_vault($this->pdo);
+    $values = ['city' => '東京', 'building' => '本館'];
+    $this->pdo->exec("CREATE TRIGGER reject_second_tag BEFORE INSERT ON vault_blind_indexes
+         WHEN EXISTS (SELECT 1 FROM vault_blind_indexes WHERE vault_id = NEW.vault_id)
+         BEGIN SELECT RAISE(ABORT, 'test'); END");
+    expect(fn() => $vault->issue($this->admin, $values))->toThrow(VaultException::class);
+    $observer = $this->database->connect();
+    $snapshot = static fn(): array => $observer
+        ->query("SELECT (SELECT COUNT(*) FROM vault_tokens), (SELECT COUNT(*) FROM address_vault),
+                (SELECT COUNT(*) FROM vault_blind_indexes),
+                (SELECT attempts FROM vault_encryption_usage WHERE key_version = 'data-1')")
+        ->fetch(PDO::FETCH_NUM);
+    expect($snapshot())->toBe([0, 0, 0, 1]);
+
+    $this->pdo->exec('DROP TRIGGER reject_second_tag');
+    $token = $vault->issue($this->admin, $values);
+    expect($snapshot())->toBe([1, 1, 2, 2]);
+    $this->pdo->exec(
+        "CREATE TRIGGER reject_token_delete AFTER DELETE ON vault_tokens BEGIN SELECT RAISE(ABORT, 'test'); END",
+    );
+    expect(fn() => $vault->erase($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($snapshot())
+        ->toBe([1, 1, 2, 2])
+        ->and(indexed_vault_search($observer)->searchExact($this->admin, 'building', '本館'))
+        ->toHaveCount(1);
+
+    $this->pdo->exec('DROP TRIGGER reject_token_delete');
+    $vault->erase($this->admin, $token);
+    expect($snapshot())->toBe([0, 0, 0, 2]);
+})->group('Azukari.Storage.StorageConsistency', 'Azukari.Storage.EncryptionUsage');
