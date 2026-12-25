@@ -53,9 +53,11 @@ it('resolves tokens in input order with duplicates and per-record disclosures', 
         ->toBe(['大阪府', null, '大阪府'])
         ->and($vault->resolveMany($this->admin, []))
         ->toBe([])
+        ->and(fn() => $vault->resolve(new AccessContext('operator'), $tokyo))
+        ->toThrow(VaultException::class)
         ->and(fn() => $vault->resolveMany(new AccessContext('operator'), [$osaka, $tokyo]))
         ->toThrow(VaultException::class);
-});
+})->group('Azukari.Vault.ResolveMany');
 
 it('rejects a batch when any token is missing, revoked, or unauthorized', function (): void {
     $active = $this->vault->issue($this->admin, sample_address());
@@ -63,13 +65,14 @@ it('rejects a batch when any token is missing, revoked, or unauthorized', functi
     $this->vault->revoke($this->admin, $revoked);
     $missing = new Token(bin2hex(random_bytes(32)));
 
-    expect(fn() => $this->vault->resolveMany($this->admin, [$active, $missing]))
-        ->toThrow(VaultException::class)
-        ->and(fn() => $this->vault->resolveMany($this->admin, [$active, $revoked]))
-        ->toThrow(VaultException::class)
-        ->and(fn() => $this->vault->resolveMany(new AccessContext('stranger'), [$active]))
-        ->toThrow(VaultException::class);
-});
+    $cases = [[$this->admin, $missing], [$this->admin, $revoked], [new AccessContext('stranger'), $active]];
+    foreach ($cases as [$context, $token]) {
+        expect(fn() => $this->vault->resolve($context, $token))
+            ->toThrow(VaultException::class)
+            ->and(fn() => $this->vault->resolveMany($context, [$active, $token]))
+            ->toThrow(VaultException::class);
+    }
+})->group('Azukari.Vault.ResolveMany');
 
 it('resolves records across connections with batch order and field permissions', function (): void {
     $otherConnection = $this->database->connect();

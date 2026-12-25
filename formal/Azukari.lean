@@ -1,4 +1,6 @@
+import Azukari.Authorization.CanResolve
 import Azukari.Authorization.CanSearch
+import Azukari.Authorization.OperationAuthorization
 import Azukari.Record.DiscloseField
 import Azukari.Record.DiscloseRecord
 import Azukari.Record.EffectiveDisclosure
@@ -11,3 +13,9 @@ import Azukari.Storage.EncryptionUsage
 import Azukari.Storage.StorageConsistency
 import Azukari.Storage.TransactionBoundary
 import Azukari.Token.TokenValidity
+import Azukari.Vault.Erase
+import Azukari.Vault.Issue
+import Azukari.Vault.Lifecycle
+import Azukari.Vault.Resolve
+import Azukari.Vault.ResolveMany
+import Azukari.Vault.Revoke
