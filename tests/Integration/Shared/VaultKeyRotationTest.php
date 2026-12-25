@@ -36,7 +36,7 @@ it('reads old and new records together using each stored data key version', func
         ->toBe('大阪市')
         ->and($second->read('city')->value)
         ->toBe('千代田区');
-});
+})->group('Azukari.Record.PayloadVersion');
 
 it('stores new writes and counts encryption attempts under the new data key only', function (): void {
     $this->rotated->issue($this->admin, sample_address());
@@ -49,11 +49,11 @@ it('stores new writes and counts encryption attempts under the new data key only
         ->fetchAll(PDO::FETCH_KEY_PAIR);
 
     expect($records)->toEqual(['data-1' => 1, 'data-2' => 2])->and($usage)->toEqual(['data-1' => 1, 'data-2' => 2]);
-})->group('Azukari.Storage.EncryptionUsage');
+})->group('Azukari.Storage.EncryptionUsage', 'Azukari.Record.PayloadVersion');
 
 it('fails only the old record read when the old data key is unavailable', function (): void {
     unset($this->dataKeys['data-1']);
     [$old, $new] = $this->rotated->resolveMany($this->admin, [$this->oldToken, $this->newToken]);
 
     expect(fn() => $old->read('city'))->toThrow(VaultException::class)->and($new->read('city')->value)->toBe('大阪市');
-});
+})->group('Azukari.Record.PayloadVersion');

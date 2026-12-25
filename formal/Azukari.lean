@@ -7,6 +7,7 @@ import Azukari.Record.DiscloseRecord
 import Azukari.Record.EffectiveDisclosure
 import Azukari.Record.FieldValidation
 import Azukari.Record.Normalize
+import Azukari.Record.PayloadVersion
 import Azukari.Record.ReaderLifecycle
 import Azukari.Record.SchemaSnapshot
 import Azukari.Record.SchemaValidity

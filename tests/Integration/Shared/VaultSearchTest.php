@@ -636,4 +636,4 @@ it('searches and discloses records using the payload format configured on the wr
         ->toBe('東京')
         ->and(fn() => $this->search->searchExact($this->admin, 'city', '東京'))
         ->toThrow(VaultException::class);
-})->group('Azukari.Search.SearchFailure');
+})->group('Azukari.Search.SearchFailure', 'Azukari.Record.PayloadVersion');

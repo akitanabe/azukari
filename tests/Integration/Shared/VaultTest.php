@@ -58,7 +58,7 @@ it('issues and resolves records using the configured payload format', function (
         ->toBe('千代田区')
         ->and(fn() => $this->vault->resolve($this->admin, $token)->read('city'))
         ->toThrow(VaultException::class);
-});
+})->group('Azukari.Record.PayloadVersion');
 
 it('rejects a store configured for a different schema', function (): void {
     $store = vault_store($this->pdo, new Schema('other', ['city' => false]));
