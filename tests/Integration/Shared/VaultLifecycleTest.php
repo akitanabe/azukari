@@ -49,12 +49,14 @@ it('preserves the first revocation time and erases only the revoked record', fun
     $osaka = $this->vault->issue($this->admin, array_replace(sample_address(), ['prefecture' => '大阪府']));
 
     $this->vault->revoke($this->admin, $tokyo);
-    $revokedAt = $this->pdo->query('SELECT revoked_at FROM vault_tokens WHERE revoked_at IS NOT NULL')->fetchColumn();
+    // Make an accidental overwrite visible even when both calls run in the same second.
+    $revokedAt = '2000-01-01T00:00:00Z';
+    $update = $this->pdo->prepare('UPDATE vault_tokens SET revoked_at = ? WHERE revoked_at IS NOT NULL');
+    $update->execute([$revokedAt]);
+    expect($update->rowCount())->toBe(1);
     $this->vault->revoke($this->admin, $tokyo);
 
-    expect($revokedAt)
-        ->toBeString()
-        ->and($this->pdo->query('SELECT revoked_at FROM vault_tokens WHERE revoked_at IS NOT NULL')->fetchColumn())
+    expect($otherConnection->query('SELECT revoked_at FROM vault_tokens WHERE revoked_at IS NOT NULL')->fetchColumn())
         ->toBe($revokedAt)
         ->and(fn() => $otherVault->resolveMany($this->admin, [$osaka, $tokyo]))
         ->toThrow(VaultException::class);

@@ -8,6 +8,7 @@ use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Record;
 use Azukari\Core\VaultException;
 use Azukari\Core\VaultSearch;
 use Azukari\Example\AddressVault;
@@ -190,4 +191,20 @@ it('fails the entire search when an authorized matching payload cannot be authen
         ->toThrow(VaultException::class)
         ->and($reader->searchExact($this->admin, 'building', '別館')[0]->read('city')->value)
         ->toBe('東京');
+});
+
+it('returns matches in ascending internal ID order across connections', function (): void {
+    $keys = address_keys();
+    $key = $keys->tokenKey($keys->activeTokenKeyVersion());
+    $buildings = [];
+    foreach (['本館', '別館', '新館'] as $building) {
+        $token = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => $building]);
+        $buildings[$token->lookupHash($key)] = $building;
+    }
+    $hashes = $this->pdo->query('SELECT token_hash FROM vault_tokens ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+    $expected = array_map(static fn(string $hash): string => $buildings[$hash], $hashes);
+
+    $reader = indexed_vault_search($this->database->connect());
+    $matches = $reader->searchExact($this->admin, 'city', '東京');
+    expect(array_map(static fn(Record $record): string => $record->read('building')->value, $matches))->toBe($expected);
 });

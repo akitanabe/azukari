@@ -30,11 +30,11 @@ it('keeps both stored and disclosed data out of debug output and serialization',
     $this->cipher->method('decrypt')->willReturn('{"city":"Tokyo"}');
     $this->record->read('city');
 
-    expect(print_r($this->record, return: true))
-        ->not
-        ->toContain('Tokyo', 'encrypted', 'record-id')
-        ->and(fn() => serialize($this->record))
-        ->toThrow(VaultException::class);
+    $output = print_r($this->record, return: true);
+    foreach (['Tokyo', 'encrypted', 'record-id'] as $sensitive) {
+        expect($output)->not->toContain($sensitive);
+    }
+    expect(fn() => serialize($this->record))->toThrow(VaultException::class);
 });
 
 it('rejects malformed or incompatible decrypted records', function (string $plaintext): void {
