@@ -48,4 +48,5 @@ import Azukari.Vault.ReadConsistency
 import Azukari.Vault.Resolve
 import Azukari.Vault.ResolveMany
 import Azukari.Vault.Revoke
+import Azukari.Vault.StoredRead
 import Azukari.Vault.TokenLookup

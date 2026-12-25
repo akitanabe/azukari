@@ -47,7 +47,7 @@ theorem persisted_atomic :
   simpa only [and_assoc, persisted] using
     (issue_effects w.req w.dataKey w.tags w.writes w.usage).2
 
-private theorem lookup_fields (get : String → FieldInput) {fields : List String}
+theorem lookup_fields (get : String → FieldInput) {fields : List String}
     {f : String} (member : f ∈ fields) :
     (fields.map (fun k => (k, get k))).lookup f = some (get f) := by
   induction fields with
