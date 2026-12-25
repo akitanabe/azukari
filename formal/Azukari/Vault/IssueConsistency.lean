@@ -25,13 +25,31 @@ structure Records where
 def Records.table (db : Records) : TokenTable String := fun hash => db.entries.lookup hash
 def Records.rows (db : Records) := db.entries.map Prod.snd
 
+/-- A constructed Vault has one schema for writes and lookups. The token
+    provider selects the active version and digest independently of it. -/
 structure Attempt where
-  ctx : Lookup
+  tokenVersion : String
+  digest : Token → String
   write : IndexWrite String
   token : Token
   id : String
   format : Int
   calls : IssueFailure.Calls := {}
+
+def Attempt.ctx (a : Attempt) : Lookup :=
+  ⟨a.write.schema, a.tokenVersion, a.digest⟩
+
+/-- The schema check shared by Vault and VaultSearch constructors. The store
+    supplies the schema name used for row selection. Other constructor checks
+    (index support, keys and connection settings) are separate contracts. -/
+def lookupForStore (a : Attempt) (storeSchema : List UInt8) : Option Lookup :=
+  if storeSchema == a.write.schema then some ⟨storeSchema, a.tokenVersion, a.digest⟩ else none
+
+theorem lookup_for_store_iff (a : Attempt) (storeSchema : List UInt8) (ctx : Lookup) :
+    lookupForStore a storeSchema = some ctx ↔ storeSchema = a.write.schema ∧ ctx = a.ctx := by
+  by_cases same : storeSchema = a.write.schema
+  · simp [lookupForStore, same, Attempt.ctx, eq_comm]
+  · simp [lookupForStore, beq_eq_false_iff_ne.mpr same, same]
 
 structure Result where
   records : Records
@@ -195,7 +213,7 @@ theorem insertion_views
       ((versioned_issue ..).2.1 refused).symm⟩
 
 theorem committed_resolve (ok : (transition db a).issued.isSome = true)
-    (req : ReadRequest String) (same : req.token = a.token) (schema : a.write.schema = a.ctx.schema)
+    (req : ReadRequest String) (same : req.token = a.token)
     (grant : OperationPermitted req.policy (.resolve a.id)) :
     (transition db a).records.resolve a.ctx req =
       some ⟨⟨a.id, a.write.payload, req.grants a.id⟩, ⟨a.write.dataKey, a.format⟩⟩ := by
@@ -203,7 +221,7 @@ theorem committed_resolve (ok : (transition db a).issued.isSome = true)
   obtain ⟨table, versions⟩ := committed_views db a ok
   rw [Records.resolve, table, versions, ← same]
   rw [← same] at commit
-  exact issued_version_captured db.versions a.id a.format a.ctx db.table a.write req commit schema grant
+  exact issued_version_captured db.versions a.id a.format a.ctx db.table a.write req commit rfl grant
 
 /-- Success cannot overwrite an earlier row, its tags or its payload metadata.
     The ID is fresh, even if the attempted token hash conflicts. -/
@@ -277,7 +295,10 @@ private def sample : Attempt :=
       [97], ["city"], (valid_schema_iff [97] ["city"] ["city"] (by decide)).mp (by decide),
       fun _ _ => "tag", "data-2", 3, fun k => if k = "data-1" then 1 else 0⟩
   let token : Token := ⟨List.replicate 64 97, (Token.valid_token_iff _).mp (by decide)⟩
-  ⟨⟨[97], "v1", fun _ => "new"⟩, write, token, "a", 2, {}⟩
+  ⟨"v1", (fun _ => "new"), write, token, "a", 2, {}⟩
+
+example : lookupForStore sample [98] = none := rfl
+example : lookupForStore sample [97] = some sample.ctx := rfl
 
 /-- Both matching records use the same payload format with distinct data keys. -/
 private def before : Records :=
@@ -304,7 +325,7 @@ example :
     result.records = before ∧ result.usage "data-2" = 1 := ⟨rfl, rfl⟩
 
 example :
-    let attempt := { sample with ctx.digest := fun _ => "old" }
+    let attempt := { sample with digest := fun _ => "old" }
     let result := transition before attempt
     let req : ReadRequest String := ⟨attempt.token, fun _ _ => true, fun _ _ => some .full⟩
     result.issued = none ∧ result.usage "data-2" = 1 ∧

@@ -25,7 +25,7 @@ it('returns the issued value to an authorized subject across connections', funct
         $resolved = $result->read($field);
         expect($resolved->disclosure)->toBe(Disclosure::Full)->and($resolved->value)->toBe($value);
     }
-})->group('Azukari.Vault.TokenLookup');
+})->group('Azukari.Vault.TokenLookup', 'Azukari.Vault.IssueConsistency');
 
 it('preserves the original lookup when an insert repeats a token hash', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -64,7 +64,7 @@ it('rejects a store configured for a different schema', function (): void {
     $store = vault_store($this->pdo, new Schema('other', ['city' => false]));
 
     expect(fn() => address_vault($this->pdo, store: $store))->toThrow(VaultException::class);
-});
+})->group('Azukari.Vault.IssueConsistency');
 
 it('leaves no token after rejected issuance', function (string $_database, string $subject, array $data): void {
     expect(fn() => $this->vault->issue(new AccessContext($subject), $data))

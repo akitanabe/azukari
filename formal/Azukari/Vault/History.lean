@@ -1,3 +1,4 @@
+import Azukari.Authorization.RequestConsistency
 import Azukari.Vault.IssueConsistency
 import Azukari.Storage.GuardedOperations
 
@@ -32,6 +33,23 @@ variable (q : IndexedQuery) (s : State)
 def issue (a : Attempt) : State :=
   let result := transition s.db { a with write.usage := s.usage }
   ⟨result.records, result.usage⟩
+
+open RequestConsistency in
+/-- With the same token provider, a committed issue round-trips through
+    the store accepted at construction. Resolve has its own caller and grant.
+    The data key and format are captured, not checked until first read. -/
+theorem issued_lookup {α : Type} (a : Attempt) (ctx : Lookup) (storeSchema : List UInt8)
+    (configured : lookupForStore a storeSchema = some ctx)
+    (issued : (transition s.db { a with write.usage := s.usage }).issued.isSome = true)
+    (caller : α) (p : Authorizer α String)
+    (grant : (p ⟨caller, .vault .resolve, a.write.schema, some a.id, a.write.req.fields⟩).allowed = true) :
+    let scope : Scope α := ⟨caller, a.write.schema, a.write.req.fields⟩
+    let decision := p (vaultRequest scope .resolve (some a.id))
+    (issue s a).db.resolve ctx (readRequest scope p a.token) =
+      some ⟨⟨a.id, a.write.payload, decision.fields⟩, ⟨a.write.dataKey, a.format⟩⟩ := by
+  rw [((lookup_for_store_iff ..).mp configured).2]
+  exact committed_resolve s.db { a with write.usage := s.usage } issued
+    (readRequest ⟨caller, a.write.schema, a.write.req.fields⟩ p a.token) rfl grant
 
 private abbrev Entry := String × IndexedQuery.Row
 
@@ -326,7 +344,7 @@ private def attempt (id : String) : Attempt :=
       [97], ["city"], (valid_schema_iff [97] ["city"] ["city"] (by decide)).mp (by decide),
       fun _ _ => "tag", "key", 3, fun _ => 0⟩
   let token : Token := ⟨List.replicate 64 97, (Token.valid_token_iff _).mp (by decide)⟩
-  ⟨⟨[97], "v1", fun _ => "hash"⟩, w, token, id, 1, {}⟩
+  ⟨"v1", (fun _ => "hash"), w, token, id, 1, {}⟩
 
 private def mutation (action : Mutation) (writes : Nat) : Write :=
   .modify ⟨(attempt "a").ctx, (attempt "a").token, action, fun _ _ => true, 1, writes⟩
