@@ -100,3 +100,37 @@ it('retains only the reservation when a token hash is already taken', function (
     'Azukari.Vault.IssueConsistency',
     'Azukari.Vault.TokenLookup',
 );
+
+it('keeps lookup, batch and search consistent across failed and committed writes', function (): void {
+    $other = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '別館']);
+    $held = $this->indexed->resolveMany($this->admin, [$other, $this->token]);
+    $this->indexed->revoke($this->admin, $this->token);
+    expect(fn() => $this->indexed->issue($this->admin, ['city' => null, 'building' => null]))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $this->indexed->resolveMany($this->admin, [$other, $this->token, $other]))
+        ->toThrow(VaultException::class);
+
+    $matches = $this->search->searchExact($this->admin, 'city', '東京');
+    expect($matches)
+        ->toHaveCount(1)
+        ->and($matches[0]->read('building'))
+        ->toEqual($this->indexed->resolve($this->admin, $other)->read('building'));
+
+    $this->indexed->erase($this->admin, $other);
+    $next = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '新館']);
+    $matches = $this->search->searchExact($this->admin, 'city', '東京');
+    expect($matches)
+        ->toHaveCount(1)
+        ->and($matches[0]->read('building')->value)
+        ->toBe('新館')
+        ->and($this->indexed->resolve($this->admin, $next)->read('building')->value)
+        ->toBe('新館')
+        ->and(fn() => $this->indexed->resolve($this->admin, $other))
+        ->toThrow(VaultException::class)
+        ->and($held[0]->read('building')->value)
+        ->toBe('別館')
+        ->and($held[1]->read('building')->value)
+        ->toBe('本館')
+        ->and((int) $this->other->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
+        ->toBe(3);
+})->group('Azukari.Vault.History');

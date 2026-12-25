@@ -36,6 +36,7 @@ import Azukari.Token.TokenValidity
 import Azukari.Vault.BatchAuthorization
 import Azukari.Vault.BatchEquivalence
 import Azukari.Vault.Erase
+import Azukari.Vault.History
 import Azukari.Vault.IndexedIssue
 import Azukari.Vault.Issue
 import Azukari.Vault.IssueConsistency

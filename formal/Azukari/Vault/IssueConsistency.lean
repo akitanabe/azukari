@@ -227,20 +227,14 @@ theorem existing_record (hash : String) (old : IndexedQuery.Row)
     rw [(committed_views db a ok).1, IndexedIssue.updatedTable,
       other_hash_unchanged _ _ _ _ _ _ distinct, stored]
 
-/-- With complete prior indexes and the same index configuration, the
-    authorized search returns all and only the permitted matches in ID
-    order, once each. This includes older matches even on a failed issue. -/
-theorem search_after_issue (s : IndexedQuery)
+theorem preserve_indexes (s : IndexedQuery)
     (unique : (db.rows.map TokenEntry.id).Nodup)
     (fresh : a.id ∉ db.rows.map TokenEntry.id)
     (complete : ∀ r ∈ db.rows, s.Indexed r)
-    (indexes : a.write.indexes = s.query.indexes) (key : a.write.tag = s.tag)
-    (allowed : SearchEligible s.query.indexes s.query.field s.query.searchAllowed s.query.permission) :
+    (indexes : a.write.indexes = s.query.indexes) (key : a.write.tag = s.tag) :
     let after := (transition db a).records
-    ∃ out, s.CompleteResult after.rows out ∧ after.search s = some out := by
+    (after.rows.map TokenEntry.id).Nodup ∧ ∀ r ∈ after.rows, s.Indexed r := by
   intro after
-  suffices valid : (after.rows.map TokenEntry.id).Nodup ∧ ∀ r ∈ after.rows, s.Indexed r from
-    s.search_complete _ valid.1 valid.2 allowed
   have spec := transition_correct db a
   cases result : (transition db a).issued with
   | none =>
@@ -256,6 +250,20 @@ theorem search_after_issue (s : IndexedQuery)
       simp only [after, Records.rows, (spec.publish ok).2.1, List.map_cons]
     rw [rows, List.map_cons]
     exact ⟨List.nodup_cons.mpr ⟨fresh, unique⟩, List.forall_mem_cons.mpr ⟨indexed, complete⟩⟩
+
+/-- With complete prior indexes and the same index configuration, the
+    authorized search returns all and only the permitted matches in ID
+    order, once each. This includes older matches even on a failed issue. -/
+theorem search_after_issue (s : IndexedQuery)
+    (unique : (db.rows.map TokenEntry.id).Nodup)
+    (fresh : a.id ∉ db.rows.map TokenEntry.id)
+    (complete : ∀ r ∈ db.rows, s.Indexed r)
+    (indexes : a.write.indexes = s.query.indexes) (key : a.write.tag = s.tag)
+    (allowed : SearchEligible s.query.indexes s.query.field s.query.searchAllowed s.query.permission) :
+    let after := (transition db a).records
+    ∃ out, s.CompleteResult after.rows out ∧ after.search s = some out := by
+  obtain ⟨ids, indexed⟩ := preserve_indexes db a s unique fresh complete indexes key
+  exact s.search_complete _ ids indexed allowed
 
 private def sample : Attempt :=
   let write : IndexWrite String :=
