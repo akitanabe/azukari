@@ -1,6 +1,7 @@
 import Azukari.Authorization.CanResolve
 import Azukari.Authorization.CanSearch
 import Azukari.Authorization.OperationAuthorization
+import Azukari.Authorization.RequestConsistency
 import Azukari.Record.DiscloseField
 import Azukari.Record.DiscloseRecord
 import Azukari.Record.EffectiveDisclosure
