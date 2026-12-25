@@ -42,7 +42,10 @@ abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStor
             || $this->pdo->getAttribute(PDO::ATTR_STRINGIFY_FETCHES)
             || $this->pdo->getAttribute(PDO::ATTR_CASE) === PDO::CASE_UPPER
             || $this->pdo->getAttribute(PDO::ATTR_ORACLE_NULLS) !== PDO::NULL_NATURAL
-            || $this->driver === 'mysql' && !$this->pdo->getAttribute(PDO::ATTR_AUTOCOMMIT)
+            || $this->driver === 'mysql'
+            && (
+                !$this->pdo->getAttribute(PDO::ATTR_AUTOCOMMIT) || $this->pdo->getAttribute(PDO::ATTR_FETCH_TABLE_NAMES)
+            )
         ) {
             throw new VaultException();
         }

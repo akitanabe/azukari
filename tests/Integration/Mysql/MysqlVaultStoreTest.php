@@ -50,6 +50,40 @@ it('rechecks MySQL autocommit before issuing a record', function (): void {
         ->toBe(0);
 })->group('Azukari.Storage.ConnectionValidity');
 
+it('rejects table-qualified column names when constructing a MySQL store', function (): void {
+    $connection = $this->database->connect([PDO::ATTR_FETCH_TABLE_NAMES => true]);
+
+    expect(fn() => address_vault($connection))->toThrow(VaultException::class);
+})->group('Azukari.Storage.ConnectionValidity');
+
+it('rejects table-qualified column names before reserving an attempt or writing a record', function (): void {
+    $connection = $this->database->connect();
+    $vault = address_vault($connection);
+    $connection->setAttribute(PDO::ATTR_FETCH_TABLE_NAMES, true);
+
+    expect(fn() => $vault->issue($this->admin, sample_address()))->toThrow(VaultException::class);
+    foreach (['vault_encryption_usage', 'vault_tokens', 'address_vault'] as $table) {
+        expect($this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
+    }
+})->group('Azukari.Storage.ConnectionValidity', 'Azukari.Storage.ConnectionBoundary');
+
+it('rechecks table-qualified column names even for empty batches and searches without matches', function (): void {
+    $this->database->migrateIndexes($this->pdo);
+    $search = indexed_vault_search($this->pdo);
+    $this->pdo->setAttribute(PDO::ATTR_FETCH_TABLE_NAMES, true);
+
+    expect(fn() => $this->vault->resolveMany($this->admin, []))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $search->searchExact($this->admin, 'city', '東京'))
+        ->toThrow(VaultException::class);
+
+    $this->pdo->setAttribute(PDO::ATTR_FETCH_TABLE_NAMES, false);
+    expect($this->vault->resolveMany($this->admin, []))
+        ->toBe([])
+        ->and($search->searchExact($this->admin, 'city', '東京'))
+        ->toBe([]);
+})->group('Azukari.Storage.ConnectionValidity', 'Azukari.Storage.ConnectionBoundary');
+
 it('reserves space for the payload table suffix in MySQL identifiers', function (): void {
     $name = str_repeat('a', times: 58);
     $schema = new Schema($name, ['city' => false]);

@@ -13,9 +13,11 @@ structure Connection where
   uppercase : Bool := false
   naturalNulls : Bool := true
   autocommit : Bool := true
+  fetchTableNames : Bool := false
 
-/-- storedRecord requires int format versions, unchanged column names and
-    a genuine null revoked_at on active rows. -/
+/-- Both drivers must preserve integer format versions, lowercase column
+    names and a genuine null revoked_at on active rows. MySQL must also
+    leave column names unqualified, as checked by Compatible. -/
 def PreservesRowTypes (c : Connection) : Prop :=
   c.stringify = false ∧ c.uppercase = false ∧ c.naturalNulls = true
 
@@ -23,7 +25,7 @@ def Compatible (backend : Backend) (c : Connection) (schemaBytes : Nat) : Prop :
   PreservesRowTypes c ∧ c.exceptions = true ∧
   match backend with
   | .sqlite => c.driver = "sqlite"
-  | .mysql => c.driver = "mysql" ∧ c.autocommit = true ∧ schemaBytes ≤ 58
+  | .mysql => c.driver = "mysql" ∧ c.autocommit = true ∧ c.fetchTableNames = false ∧ schemaBytes ≤ 58
 
 /-- Check immutable driver and schema at construction. Check mutable
     attributes again at the Vault and VaultSearch entry guard. -/
@@ -31,7 +33,7 @@ def settingsOK (backend : Backend) (c : Connection) : Bool :=
   c.exceptions && !c.stringify && !c.uppercase && c.naturalNulls &&
     match backend with
     | .sqlite => true
-    | .mysql => c.autocommit
+    | .mysql => c.autocommit && !c.fetchTableNames
 
 def acceptsConnection (backend : Backend) (c : Connection) (schemaBytes : Nat) : Bool :=
   settingsOK backend c &&
@@ -54,9 +56,15 @@ theorem stringify_rejected (backend : Backend) (c : Connection) :
     settingsOK backend { c with stringify := true } = false := by
   simp [settingsOK]
 
+theorem mysql_table_names_rejected (c : Connection) (schemaBytes : Nat) :
+    let qualified := { c with fetchTableNames := true }
+    acceptsConnection .mysql qualified schemaBytes = false ∧ settingsOK .mysql qualified = false := by
+  simp [acceptsConnection, settingsOK]
+
 example : acceptsConnection .sqlite { driver := "sqlite" } 59 = true := rfl
 example : acceptsConnection .mysql { driver := "mysql" } 58 = true := rfl
 example : acceptsConnection .mysql { driver := "mysql" } 59 = false := rfl
 example : acceptsConnection .mysql { driver := "mysql", autocommit := false } 1 = false := rfl
+example : acceptsConnection .mysql { driver := "mysql", fetchTableNames := true } 1 = false := rfl
 
 end Azukari.Storage

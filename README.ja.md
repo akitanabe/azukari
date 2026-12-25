@@ -172,7 +172,8 @@ PDO ストアはスキーマごとに `<スキーマ名>_vault` という本体�
 | SQLite | [001_address.sql](example/migrations/001_address.sql) | [002_blind_indexes.sql](example/migrations/002_blind_indexes.sql) |
 | MySQL（`pdo_mysql`） | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) |
 
-- 例外モードの専用 PDO 接続を使用します。`PDO::ATTR_STRINGIFY_FETCHES` は無効、`PDO::ATTR_ORACLE_NULLS` は `PDO::NULL_NATURAL` にし、列名は変換しないか小文字にします。Azukari はストアの生成時と各操作の開始時にこれらの設定を確認します。トランザクションは Azukari が管理します。MySQL では自動コミットと厳格 SQL モードを有効にします。
+- 例外モードの専用 PDO 接続を使用します。`PDO::ATTR_STRINGIFY_FETCHES` は無効、`PDO::ATTR_ORACLE_NULLS` は `PDO::NULL_NATURAL` にし、列名は変換しないか小文字にします。Azukari はストアの生成時と各操作の開始時にこれらの設定を確認します。トランザクションは Azukari が管理します。
+- MySQL では厳格 SQL モードを有効にしてください。Azukari は自動コミットが有効で、列名にテーブル名を付ける `PDO::ATTR_FETCH_TABLE_NAMES` が無効であることも確認します。
 - `AccessContext` は信頼できる認証結果から作成します。認可ポリシー、スキーマ、鍵はアプリケーションが用意します。TypedVault は認可の判定を `Vault` と `VaultSearch` に委ねます。
 - [既定の暗号化処理](src/Core/Cryptography/OpenSslPayloadCipher.php) は AES-256-GCM を使用します。デモでは実行ごとに鍵を生成しますが、データを永続化する場合はトークン用と本体用に別々の32バイト鍵を用意し、Vault の DB の外で保管してください。鍵のバージョン管理や DB 復元時の注意点は[鍵プロバイダーの契約](src/Core/Cryptography/VaultKeyProvider.php)を参照してください。
 
