@@ -35,6 +35,7 @@ import Azukari.Storage.TransactionBoundary
 import Azukari.Token.TokenValidity
 import Azukari.Vault.BatchAuthorization
 import Azukari.Vault.BatchEquivalence
+import Azukari.Vault.ContinuedDenial
 import Azukari.Vault.Erase
 import Azukari.Vault.History
 import Azukari.Vault.IndexedIssue

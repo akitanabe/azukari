@@ -107,7 +107,7 @@ it('targets the schema for issuance and the same record ID for each subsequent o
     'Azukari.Vault.Lifecycle',
 );
 
-it('prevents new resolutions after erasure or revocation even with read permission', function (): void {
+it('keeps revoked and erased tokens unusable after issuing the same contents again', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
     $denied = new AccessContext('stranger');
     expect(fn() => $this->vault->resolve($denied, $token))
@@ -118,7 +118,11 @@ it('prevents new resolutions after erasure or revocation even with read permissi
     $revoked = $this->vault->issue($this->admin, sample_address());
     $this->vault->revoke($this->admin, $revoked);
     $this->vault->erase($this->admin, $token);
+    $new = $this->vault->issue($this->admin, sample_address());
+    expect($this->vault->resolve($this->admin, $new)->read('city')->value)->toBe('千代田区');
     foreach ([$token, $revoked] as $inactive) {
+        expect(fn() => $this->vault->resolveMany($this->admin, [$new, $inactive, $new]))
+            ->toThrow(VaultException::class);
         foreach ([$this->admin, $denied] as $subject) {
             expect(fn() => $this->vault->resolve($subject, $inactive))->toThrow(VaultException::class);
         }
@@ -128,6 +132,7 @@ it('prevents new resolutions after erasure or revocation even with read permissi
     'Azukari.Vault.Resolve',
     'Azukari.Vault.Erase',
     'Azukari.Vault.Lifecycle',
+    'Azukari.Vault.ContinuedDenial',
 );
 
 it('preserves the first revocation time and erases only the revoked record', function (): void {
@@ -159,7 +164,7 @@ it('preserves the first revocation time and erases only the revoked record', fun
         ->toBe(1)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
         ->toBe(1);
-})->group('Azukari.Vault.MutationConsistency');
+})->group('Azukari.Vault.MutationConsistency', 'Azukari.Vault.ContinuedDenial');
 
 it('requires authorization again for a revoked token and releases the transaction after denial', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
