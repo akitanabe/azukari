@@ -28,12 +28,10 @@ trait PdoRecordLookup
             $parameters = $hashes;
             $parameters[] = $version;
             $parameters[] = $this->schema->name;
-            $statement = $this->execute(
-                "SELECT t.token_hash, t.id, t.revoked_at, p.payload, p.key_version, p.format_version
+            $statement = $this->execute("SELECT t.token_hash AS token_hash, t.id AS id, t.revoked_at AS revoked_at,
+                        p.payload AS payload, p.key_version AS key_version, p.format_version AS format_version
                  FROM vault_tokens AS t JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
-                 WHERE t.token_hash IN ({$placeholders}) AND t.token_key_version = ? AND t.schema_name = ?",
-                $parameters,
-            );
+                 WHERE t.token_hash IN ({$placeholders}) AND t.token_key_version = ? AND t.schema_name = ?", $parameters);
             while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
                 if (!is_string($row['token_hash'])) {
                     throw new VaultException();
@@ -48,7 +46,8 @@ trait PdoRecordLookup
     public function candidates(#[SensitiveParameter] string $tag): iterable
     {
         $statement = $this->execute(
-            "SELECT t.id, t.revoked_at, p.payload, p.key_version, p.format_version
+            "SELECT t.id AS id, t.revoked_at AS revoked_at, p.payload AS payload,
+                    p.key_version AS key_version, p.format_version AS format_version
              FROM vault_blind_indexes AS i
              JOIN vault_tokens AS t ON t.id = i.vault_id
              JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
