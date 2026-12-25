@@ -14,6 +14,7 @@ import Azukari.Search.DecryptionOrder
 import Azukari.Search.IndexConsistency
 import Azukari.Search.IndexSelection
 import Azukari.Search.MatchesExact
+import Azukari.Search.SearchCompleteness
 import Azukari.Search.SearchEligibility
 import Azukari.Search.SearchExact
 import Azukari.Search.SearchFailure

@@ -51,7 +51,7 @@ it('matches only the selected field exactly and excludes revoked and erased reco
         ->toBe('中央区東')
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
         ->toBe(2);
-})->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchLifecycle');
+})->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchLifecycle', 'Azukari.Search.SearchCompleteness');
 
 it('separates tags by field and omits null values', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '東京']);
@@ -257,7 +257,7 @@ it('checks row search and resolve permissions before decrypting and only disclos
         $actual[] = $match->read('building')->value;
     }
     expect($actual)->toBe($visible);
-})->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchFailure');
+})->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchFailure', 'Azukari.Search.SearchCompleteness');
 
 it('reads a candidate data key only for active rows allowed by both operations', function (
     string $_database,
@@ -426,12 +426,20 @@ it('compares the decrypted field byte for byte even for identical index tags', f
 
 it('rejects a false candidate after decrypting its actual value', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
-    $tag = $this->pdo->query('SELECT tag FROM vault_blind_indexes')->fetchColumn();
+    [$tag, $id] = $this->pdo->query('SELECT tag, vault_id FROM vault_blind_indexes')->fetch(PDO::FETCH_NUM);
     $this->indexed->issue($this->admin, ['city' => '大阪', 'building' => null]);
-    $this->pdo->prepare('UPDATE vault_blind_indexes SET tag = ?')->execute([$tag]);
+    // Supply an extra candidate while keeping both records fully indexed.
+    $this->pdo
+        ->prepare('INSERT INTO vault_blind_indexes (tag, vault_id) SELECT ?, id FROM vault_tokens WHERE id <> ?')
+        ->execute([$tag, $id]);
     $matches = $this->search->searchExact($this->admin, 'city', '東京');
-    expect($matches)->toHaveCount(1)->and($matches[0]->read('city')->value)->toBe('東京');
-})->group('Azukari.Search.MatchesExact', 'Azukari.Search.SearchExact');
+    expect($matches)
+        ->toHaveCount(1)
+        ->and($matches[0]->read('city')->value)
+        ->toBe('東京')
+        ->and($this->search->searchExact($this->admin, 'city', '大阪'))
+        ->toHaveCount(1);
+})->group('Azukari.Search.MatchesExact', 'Azukari.Search.SearchExact', 'Azukari.Search.SearchCompleteness');
 
 it('rejects searches inside a caller transaction', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
@@ -586,7 +594,35 @@ it('returns matches in ascending internal ID order across connections', function
     $reader = indexed_vault_search($this->database->connect());
     $matches = $reader->searchExact($this->admin, 'city', '東京');
     expect(array_map(static fn(Record $record): string => $record->read('building')->value, $matches))->toBe($expected);
-})->group('Azukari.Search.SearchExact');
+})->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchCompleteness');
+
+it('returns identical matches once per ID across token versions and excludes other schemas', function (): void {
+    $data = ['city' => '東京', 'building' => null];
+    $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '別スキーマ']);
+    $this->pdo->exec("UPDATE vault_tokens SET schema_name = 'other'");
+    $old = $this->indexed->issue($this->admin, $data);
+    $this->pdo->exec("UPDATE vault_tokens SET token_key_version = 'token-2' WHERE schema_name = 'address'");
+    $this->indexed->issue($this->admin, $data);
+
+    $matches = $this->search->searchExact($this->admin, 'city', '東京');
+    expect(fn() => $this->indexed->resolve($this->admin, $old))
+        ->toThrow(VaultException::class)
+        ->and($matches)
+        ->toHaveCount(2);
+    foreach ($matches as $match) {
+        expect($match->read('city')->value)->toBe('東京')->and($match->read('building')->value)->toBeNull();
+    }
+})->group('Azukari.Search.SearchCompleteness', 'Azukari.Vault.TokenLookup');
+
+it('cannot discover a matching record whose index entry is missing', function (): void {
+    $token = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
+    $this->pdo->exec('DELETE FROM vault_blind_indexes');
+
+    expect($this->indexed->resolve($this->admin, $token)->read('city')->value)
+        ->toBe('東京')
+        ->and($this->search->searchExact($this->admin, 'city', '東京'))
+        ->toBe([]);
+})->group('Azukari.Search.SearchCompleteness');
 
 it('searches and discloses records using the payload format configured on the writer', function (): void {
     $schema = indexed_schema();
