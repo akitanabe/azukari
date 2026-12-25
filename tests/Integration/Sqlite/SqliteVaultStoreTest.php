@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
+use Azukari\Core\Record\Record;
 use Azukari\Core\VaultException;
 
 it('rejects a read that would reuse a caller transaction snapshot from before revocation', function (): void {
@@ -55,15 +56,28 @@ it('resolves a SQLite batch across multiple lookups', function (): void {
         $tokens[] = $vault->issue($this->admin, array_replace(sample_address(), ['street' => "street {$position}"]));
     }
 
+    $street = static fn(Record $record): ?string => $record->read('street')->value;
+    $singles = [];
+    foreach ($tokens as $token) {
+        $singles[] = $street($vault->resolve($this->admin, $token));
+    }
     $records = $vault->resolveMany($this->admin, $tokens);
-
     expect($records)
         ->toHaveCount(501)
         ->and($records[499]->read('street')->value)
         ->toBe('street 499')
         ->and($records[500]->read('street')->value)
-        ->toBe('street 500');
-});
+        ->toBe('street 500')
+        ->and(array_map($street, $records))
+        ->toBe($singles);
+
+    foreach ([500, 501] as $size) {
+        // Cross the store's 500-distinct-hash boundary while repeating earlier tokens.
+        $batch = [...array_slice($tokens, offset: 0, length: $size), $tokens[499], $tokens[0]];
+        $expected = [...array_slice($singles, offset: 0, length: $size), 'street 499', 'street 0'];
+        expect(array_map($street, $vault->resolveMany($this->admin, $batch)))->toBe($expected);
+    }
+})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
 
 it('rolls back the entire issue if index insertion fails', function (): void {
     $this->database->migrateIndexes($this->pdo);

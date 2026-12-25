@@ -25,7 +25,7 @@ it('returns the issued value to an authorized subject across connections', funct
         $resolved = $result->read($field);
         expect($resolved->disclosure)->toBe(Disclosure::Full)->and($resolved->value)->toBe($value);
     }
-});
+})->group('Azukari.Vault.TokenLookup');
 
 it('issues and resolves records using the configured payload format', function (): void {
     $cipher = alternate_payload_cipher();

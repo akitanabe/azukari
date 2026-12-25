@@ -57,7 +57,7 @@ it('resolves tokens in input order with duplicates and per-record disclosures', 
         ->toThrow(VaultException::class)
         ->and(fn() => $vault->resolveMany(new AccessContext('operator'), [$osaka, $tokyo]))
         ->toThrow(VaultException::class);
-})->group('Azukari.Vault.ResolveMany');
+})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
 
 it('rejects a batch when any token is missing, revoked, or unauthorized', function (): void {
     $active = $this->vault->issue($this->admin, sample_address());
@@ -72,7 +72,7 @@ it('rejects a batch when any token is missing, revoked, or unauthorized', functi
             ->and(fn() => $this->vault->resolveMany($context, [$active, $token]))
             ->toThrow(VaultException::class);
     }
-})->group('Azukari.Vault.ResolveMany');
+})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
 
 it('resolves records across connections with batch order and field permissions', function (): void {
     $otherConnection = $this->database->connect();
@@ -107,7 +107,7 @@ it('defers payload errors to the affected record without blocking other batch re
         ->toBe('大阪市');
 });
 
-it('rejects the entire batch when a stored token belongs to another schema or key version', function (
+it('rejects the entire batch when a token cannot be joined to its payload in the current scope', function (
     string $_database,
     string $change,
 ): void {
@@ -123,6 +123,43 @@ it('rejects the entire batch when a stored token belongs to another schema or ke
         ->and($reader->resolveMany($this->admin, [$active])[0]->read('city')->value)
         ->toBe('千代田区');
 })->with([
+    'different hash' => "UPDATE vault_tokens SET token_hash = 'other'",
+    'missing payload' => 'DELETE FROM address_vault',
     'different schema' => "UPDATE vault_tokens SET schema_name = 'other'",
     'different token key version' => "UPDATE vault_tokens SET token_key_version = 'token-2'",
-]);
+])->group('Azukari.Vault.TokenLookup', 'Azukari.Vault.BatchEquivalence');
+
+it('captures a separate authorization decision for each occurrence of the same token', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $policy = new class implements VaultAuthorizer {
+        private int $calls = 0;
+
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return match (++$this->calls) {
+                1 => new AccessDecision(true, ['city' => Disclosure::Full]),
+                2 => new AccessDecision(true),
+                default => new AccessDecision(false),
+            };
+        }
+    };
+    $schema = AddressVault::schema();
+    $store = vault_store($this->pdo, $schema);
+    $vault = new Vault($store, $schema, clone $policy, address_keys());
+    $singles = new Vault($store, $schema, clone $policy, address_keys());
+    $denied = new Vault($store, $schema, clone $policy, address_keys());
+    [$first, $second] = $vault->resolveMany($this->admin, [$token, $token]);
+
+    expect($first->read('city')->value)
+        ->toBe('千代田区')
+        ->and($second->read('city')->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($first->read('city'))
+        ->toEqual($singles->resolve($this->admin, $token)->read('city'))
+        ->and($second->read('city'))
+        ->toEqual($singles->resolve($this->admin, $token)->read('city'))
+        ->and(fn() => $singles->resolve($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $denied->resolveMany($this->admin, [$token, $token, $token]))
+        ->toThrow(VaultException::class);
+})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
