@@ -21,6 +21,7 @@ import Azukari.Search.SearchFailure
 import Azukari.Search.SearchLifecycle
 import Azukari.Storage.ConnectionValidity
 import Azukari.Storage.EncryptionUsage
+import Azukari.Storage.GuardedOperations
 import Azukari.Storage.StorageConsistency
 import Azukari.Storage.TransactionBoundary
 import Azukari.Token.TokenValidity

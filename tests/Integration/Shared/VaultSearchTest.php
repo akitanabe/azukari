@@ -462,7 +462,7 @@ it('rejects searches inside a caller transaction', function (): void {
         ->toBe(1)
         ->and($this->search->searchExact($this->admin, 'city', '東京'))
         ->toHaveCount(1);
-})->group('Azukari.Search.SearchFailure', 'Azukari.Storage.TransactionBoundary');
+})->group('Azukari.Search.SearchFailure', 'Azukari.Storage.TransactionBoundary', 'Azukari.Storage.GuardedOperations');
 
 it('rejects invalid UTF-8 queries even with no hits and accepts empty and multibyte queries', function (): void {
     foreach (["\xFF", "\xE3\x81"] as $invalid) {

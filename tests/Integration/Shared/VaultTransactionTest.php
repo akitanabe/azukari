@@ -21,6 +21,11 @@ it('leaves the caller transaction and its pending writes intact', function (
     };
 
     $usage = 'SELECT attempts FROM vault_encryption_usage';
+    $rows = fn(): array => [
+        $this->pdo->query('SELECT * FROM vault_tokens')->fetchAll(PDO::FETCH_ASSOC),
+        $this->pdo->query('SELECT * FROM address_vault')->fetchAll(PDO::FETCH_ASSOC),
+    ];
+    $before = $rows();
     $this->pdo->beginTransaction();
     try {
         $this->pdo->exec('UPDATE vault_encryption_usage SET attempts = 7');
@@ -29,7 +34,9 @@ it('leaves the caller transaction and its pending writes intact', function (
             ->and($this->pdo->inTransaction())
             ->toBeTrue()
             ->and((int) $this->pdo->query($usage)->fetchColumn())
-            ->toBe(7);
+            ->toBe(7)
+            ->and($rows())
+            ->toBe($before);
     } finally {
         if ($this->pdo->inTransaction()) {
             $this->pdo->rollBack();
@@ -44,6 +51,7 @@ it('leaves the caller transaction and its pending writes intact', function (
     expect($this->vault->resolveMany($this->admin, []))->toBe([]);
 })->with(['issue', 'resolve', 'resolveMany', 'empty batch', 'revoke', 'erase'])->group(
     'Azukari.Storage.TransactionBoundary',
+    'Azukari.Storage.GuardedOperations',
 );
 
 it('rolls back an indexed issue without the index migration and permits a retry after migration', function (): void {

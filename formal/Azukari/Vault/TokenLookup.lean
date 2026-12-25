@@ -101,6 +101,13 @@ theorem wrong_scope_rejected (ctx : Lookup) (db : TokenTable ι) (req : ReadRequ
     cases found
     exact (wrong.elim (· schema) (· version)).elim
 
+/-- The joined lookup for this hash after the mutation commits. -/
+def afterMutation (db : TokenTable ι) (hash : String) (row : TokenEntry ι)
+    (updated : StoredToken) : TokenTable ι :=
+  fun k => if k = hash then
+    if updated.status = .missing then none else some { row with stored := updated }
+  else db k
+
 /-- Extend the fresh-ID issuance model with the unique token_hash constraint.
     A conflicting insert cannot replace an existing record. -/
 def registerIssue (ctx : Lookup) (db : TokenTable ι) (w : IndexWrite ι)

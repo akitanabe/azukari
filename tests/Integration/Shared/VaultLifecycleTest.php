@@ -183,3 +183,32 @@ it('requires authorization again for a revoked token and releases the transactio
     $this->vault->erase($this->admin, $token);
     expect((int) $other->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())->toBe(0);
 });
+
+it('keeps stored rows intact when revoke and erase cannot identify a token in scope', function (
+    string $_database,
+    string $change,
+): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $this->pdo->exec($change);
+    $other = $this->database->connect();
+    $rows = fn(): array => [
+        $other->query('SELECT * FROM vault_tokens')->fetchAll(PDO::FETCH_ASSOC),
+        $other->query('SELECT * FROM address_vault')->fetchAll(PDO::FETCH_ASSOC),
+    ];
+    $before = $rows();
+
+    expect(fn() => $this->vault->revoke($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($rows())
+        ->toBe($before)
+        ->and(fn() => $this->vault->erase($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($rows())
+        ->toBe($before)
+        ->and($this->pdo->inTransaction())
+        ->toBeFalse();
+})->with([
+    'different schema' => "UPDATE vault_tokens SET schema_name = 'other'",
+    'different token key version' => "UPDATE vault_tokens SET token_key_version = 'token-2'",
+    'missing payload' => 'DELETE FROM address_vault',
+])->group('Azukari.Storage.GuardedOperations', 'Azukari.Vault.TokenLookup');

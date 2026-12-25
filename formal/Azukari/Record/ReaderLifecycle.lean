@@ -114,13 +114,6 @@ theorem load_failure_allows_retry (r : Reader ι) (key : String) (failure : Load
       ⟨expected r key, some (projection r), true⟩ :=
   ⟨rfl, (first_read r key).1⟩
 
-/-- The joined lookup for this hash after the mutation commits. -/
-def updatedTable (db : TokenTable ι) (hash : String) (row : TokenEntry ι)
-    (updated : StoredToken) : TokenTable ι :=
-  fun k => if k = hash then
-    if updated.status = .missing then none else some { row with stored := updated }
-  else db k
-
 /-- On serialized calls with the same lookup context, revocation or erasure
     blocks a fresh resolution even with new grants. A held reader can still
     perform its first read if the captured payload, keys and masks remain usable. -/
@@ -131,7 +124,7 @@ theorem held_reader_after_mutation (ctx : Lookup) (db : TokenTable ι) (req next
     (committed : (mutate row.id row.stored action p stamp writes).2 = true)
     (key : String) (known : key ∈ r.fields) :
     let updated := (mutate row.id row.stored action p stamp writes).1
-    resolveToken ctx (updatedTable db (ctx.digest req.token) row updated) next = none ∧
+    resolveToken ctx (afterMutation db (ctx.digest req.token) row updated) next = none ∧
     (read r none key none).value =
       some (discloseField (row.payload key) (req.grants row.id key) (r.masks key)) := by
   obtain ⟨old, ⟨atHash, _, _, _⟩, _, _, captured⟩ := (resolve_token_iff ..).mp resolved
@@ -141,11 +134,11 @@ theorem held_reader_after_mutation (ctx : Lookup) (db : TokenTable ι) (req next
   · let updated := (mutate row.id row.stored action p stamp writes).1
     have blocked : resolve updated.status true () = none :=
       committed_mutation_blocks_resolve row.id row.stored action p stamp writes committed [] true ()
-    cases h : resolveToken ctx (updatedTable db (ctx.digest req.token) row updated) next with
+    cases h : resolveToken ctx (afterMutation db (ctx.digest req.token) row updated) next with
     | none => rfl
     | some snapshot =>
       obtain ⟨fresh, ⟨lookup, _, _, _⟩, active, _, _⟩ := (resolve_token_iff ..).mp h
-      simp only [updatedTable, same, if_true] at lookup
+      simp only [afterMutation, same, if_true] at lookup
       split at lookup
       · contradiction
       · cases lookup
