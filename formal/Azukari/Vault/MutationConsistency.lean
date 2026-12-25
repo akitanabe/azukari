@@ -118,6 +118,16 @@ theorem committed_mutation_blocks_resolve {α : Type} (id : ι) (before : Stored
     | revoked => exact inactive_cannot_resolve _ (inactive_stays_inactive id .revoked
         (by decide) ((.revoke, p) :: later)) allowed reader
 
+theorem committed_inactive (id : ι) (before : StoredToken) (action : Mutation)
+    (p : Policy ι) (stamp writes : Nat)
+    (ok : (mutate id before action p stamp writes).2 = true) :
+    (mutate id before action p stamp writes).1.status ≠ .active := by
+  have blocked : resolve (mutate id before action p stamp writes).1.status true () = none :=
+    committed_mutation_blocks_resolve id before action p stamp writes ok [] true ()
+  intro active
+  rw [active] at blocked
+  contradiction
+
 example : mutate 1 ⟨storedRows ["tag"], none⟩ .revoke (fun _ _ => true) 7 1 =
     (⟨storedRows ["tag"], some 7⟩, true) := by decide
 

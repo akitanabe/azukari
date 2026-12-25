@@ -231,7 +231,8 @@ theorem preserve_indexes (s : IndexedQuery)
     (unique : (db.rows.map TokenEntry.id).Nodup)
     (fresh : a.id ∉ db.rows.map TokenEntry.id)
     (complete : ∀ r ∈ db.rows, s.Indexed r)
-    (indexes : a.write.indexes = s.query.indexes) (key : a.write.tag = s.tag) :
+    (config : a.write.schema = s.schema →
+      a.write.indexes = s.query.indexes ∧ a.write.tag = s.tag) :
     let after := (transition db a).records
     (after.rows.map TokenEntry.id).Nodup ∧ ∀ r ∈ after.rows, s.Indexed r := by
   intro after
@@ -244,8 +245,12 @@ theorem preserve_indexes (s : IndexedQuery)
   | some t =>
     have ok : (transition db a).issued.isSome = true := by rw [result]; rfl
     obtain ⟨inserted, row⟩ := committed_write db a ok
-    have indexed := s.issued_indexed _ a.id a.ctx.version inserted indexes key
-    rw [row] at indexed
+    have indexed : s.Indexed (newRow a) := by
+      intro same
+      obtain ⟨indexes, key⟩ := config same
+      have h := s.issued_indexed _ a.id a.ctx.version inserted indexes key
+      rw [row] at h
+      exact h same
     have rows : after.rows = newRow a :: db.rows := by
       simp only [after, Records.rows, (spec.publish ok).2.1, List.map_cons]
     rw [rows, List.map_cons]
@@ -262,7 +267,7 @@ theorem search_after_issue (s : IndexedQuery)
     (allowed : SearchEligible s.query.indexes s.query.field s.query.searchAllowed s.query.permission) :
     let after := (transition db a).records
     ∃ out, s.CompleteResult after.rows out ∧ after.search s = some out := by
-  obtain ⟨ids, indexed⟩ := preserve_indexes db a s unique fresh complete indexes key
+  obtain ⟨ids, indexed⟩ := preserve_indexes db a s unique fresh complete (fun _ => ⟨indexes, key⟩)
   exact s.search_complete _ ids indexed allowed
 
 private def sample : Attempt :=

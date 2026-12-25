@@ -33,53 +33,6 @@ def issue (a : Attempt) : State :=
   let result := transition s.db { a with write.usage := s.usage }
   ⟨result.records, result.usage⟩
 
-private theorem insert_preserves (a : Attempt) (inv : Invariant q s)
-    (fresh : a.id ∉ s.db.rows.map TokenEntry.id)
-    (indexes : a.write.indexes = q.query.indexes) (tag : a.write.tag = q.tag) :
-    Invariant q (issue s a) := by
-  let b : Attempt := { a with write.usage := s.usage }
-  let result := transition s.db b
-  have spec := transition_correct s.db b
-  obtain ⟨ids, indexed⟩ := preserve_indexes s.db b q inv.ids fresh inv.indexed indexes tag
-  have bounds (k : String) : s.usage k ≤ result.usage k ∧ result.usage k ≤ attemptLimit := by
-    by_cases same : k = b.write.dataKey
-    · subst k
-      by_cases h : IssueFailure.Reserved b.write b.calls
-      · rw [show result.usage b.write.dataKey = s.usage b.write.dataKey + 1 from spec.charged h]
-        exact ⟨Nat.le_succ _, h.2.1⟩
-      · rw [show result.usage = s.usage from spec.uncharged h]
-        exact ⟨Nat.le_refl _, inv.bounded _⟩
-    rw [show result.usage k = s.usage k from spec.other_keys k same]
-    exact ⟨Nat.le_refl _, inv.bounded _⟩
-  refine ⟨?_, ids, indexed, fun k => (bounds k).2, ?_⟩
-  · change (result.records.entries.map Prod.fst).Nodup
-    cases h : result.issued with
-    | none => rw [spec.rollback h]; exact inv.hashes
-    | some t =>
-      have ok : result.issued.isSome = true := by rw [h]; rfl
-      have free := (spec.commit_iff.mp ok).2.2.2.2.1
-      rw [(spec.publish ok).2.1, List.map_cons, List.nodup_cons]
-      refine ⟨?_, inv.hashes⟩
-      intro mem
-      obtain ⟨e, member, eq⟩ := List.mem_map.mp mem
-      exact (bne_iff_ne.mp (List.lookup_eq_none_iff.mp free e member)) eq.symm
-  · intro r
-    change r ∈ result.records.rows → 0 < result.usage (result.records.versions r.id).dataKey
-    have old (mem : r ∈ s.db.rows) := Nat.lt_of_lt_of_le (inv.charged r mem) (bounds _).1
-    cases h : result.issued with
-    | none => rw [spec.rollback h]; exact old
-    | some t =>
-      have ok : result.issued.isSome = true := by rw [h]; rfl
-      obtain ⟨_, entries, version, keep⟩ := spec.publish ok
-      rw [Records.rows, entries, List.map_cons, List.mem_cons]
-      rintro (rfl | mem)
-      · change 0 < result.usage (result.records.versions b.id).dataKey
-        rw [version, spec.charged (spec.commit_iff.mp ok).1]
-        exact Nat.zero_lt_succ _
-      · have ne : r.id ≠ b.id := fun eq => fresh (List.mem_map.mpr ⟨r, mem, eq⟩)
-        rw [keep _ ne]
-        exact old mem
-
 private abbrev Entry := String × IndexedQuery.Row
 
 /-- Apply a committed mutation to the joined rows, dropping erased entries. -/
@@ -131,12 +84,7 @@ private theorem change_preserves (inv : Invariant q s) : Invariant q (change s c
     next ok =>
       let u := (mutate r.id r.stored c.action c.policy c.stamp c.writes).1
       let hash := c.ctx.digest c.token
-      have inactive : u.status ≠ .active := by
-        have block : resolve u.status true () = none :=
-          committed_mutation_blocks_resolve _ _ _ _ _ _ ok [] true ()
-        intro active
-        rw [active] at block
-        contradiction
+      have inactive : u.status ≠ .active := committed_inactive _ _ _ _ _ _ ok
       have ids := retained hash u s.db.entries (TokenEntry.id ∘ Prod.snd) (fun _ => rfl)
       rw [← List.map_map, ← List.map_map] at ids
       refine ⟨inv.hashes.sublist (retained hash u _ Prod.fst (fun _ => rfl)),
@@ -210,31 +158,6 @@ def applyWrite : Write → State
   | .insert a => issue s a
   | .modify m => change s m
 
-/-- Only the storage and configuration contracts constrain the input trace.
-    Authorization, write budgets and callback outcomes can vary at every step. -/
-def Compatible (q : IndexedQuery) (s : State) : List Write → Prop
-  | [] => True
-  | .insert a :: rest =>
-    a.id ∉ s.db.rows.map TokenEntry.id ∧ a.write.indexes = q.query.indexes ∧
-      a.write.tag = q.tag ∧ Compatible q (issue s a) rest
-  | .modify m :: rest => Compatible q (change s m) rest
-
-theorem preserve (ops : List Write) (initial : Invariant q s) (valid : Compatible q s ops) :
-    Invariant q (ops.foldl applyWrite s) := by
-  induction ops generalizing s with
-  | nil => exact initial
-  | cons op rest ih =>
-    cases op with
-    | insert a =>
-      obtain ⟨fresh, indexes, tag, more⟩ := valid
-      exact ih _ (insert_preserves q s a initial fresh indexes tag) more
-    | modify m => exact ih _ (change_preserves q s m initial) valid
-
-theorem reachable (ops : List Write) (valid : Compatible q empty ops) :
-    Invariant q (ops.foldl applyWrite empty) :=
-  preserve q empty ops (by constructor <;> simp [empty, Records.rows]) valid
-
-
 /-- Count requests eligible for reservation before applying the per-key limit.
     This depends only on inputs, including external failures, not on whether
     a record survived, or even whether encryption succeeded. -/
@@ -292,6 +215,75 @@ theorem usage_exact (ops : List Write) (k : String) (limit : s.usage k ≤ attem
     rw [List.foldl_cons, ih _ bound, step, List.countP_cons]
     split <;> omega
 
+private theorem insert_preserves (a : Attempt) (inv : Invariant q s)
+    (fresh : a.id ∉ s.db.rows.map TokenEntry.id)
+    (config : a.write.schema = q.schema →
+      a.write.indexes = q.query.indexes ∧ a.write.tag = q.tag) :
+    Invariant q (issue s a) := by
+  let b : Attempt := { a with write.usage := s.usage }
+  let result := transition s.db b
+  have spec := transition_correct s.db b
+  obtain ⟨ids, indexed⟩ := preserve_indexes s.db b q inv.ids fresh inv.indexed config
+  have bounds (k : String) : s.usage k ≤ result.usage k ∧ result.usage k ≤ attemptLimit := by
+    have limit := inv.bounded k
+    change s.usage k ≤ (applyWrite s (.insert a)).usage k ∧
+      (applyWrite s (.insert a)).usage k ≤ attemptLimit
+    rw [usage_step s _ k limit]
+    omega
+  refine ⟨?_, ids, indexed, fun k => (bounds k).2, ?_⟩
+  · change (result.records.entries.map Prod.fst).Nodup
+    cases h : result.issued with
+    | none => rw [spec.rollback h]; exact inv.hashes
+    | some t =>
+      have ok : result.issued.isSome = true := by rw [h]; rfl
+      obtain ⟨_, _, _, _, free, _⟩ := spec.commit_iff.mp ok
+      rw [(spec.publish ok).2.1, List.map_cons, List.nodup_cons]
+      refine ⟨?_, inv.hashes⟩
+      intro mem
+      obtain ⟨e, member, eq⟩ := List.mem_map.mp mem
+      exact (bne_iff_ne.mp (List.lookup_eq_none_iff.mp free e member)) eq.symm
+  · intro r
+    change r ∈ result.records.rows → 0 < result.usage (result.records.versions r.id).dataKey
+    have old (mem : r ∈ s.db.rows) := Nat.lt_of_lt_of_le (inv.charged r mem) (bounds _).1
+    cases h : result.issued with
+    | none => rw [spec.rollback h]; exact old
+    | some t =>
+      have ok : result.issued.isSome = true := by rw [h]; rfl
+      obtain ⟨_, entries, version, keep⟩ := spec.publish ok
+      rw [Records.rows, entries, List.map_cons, List.mem_cons]
+      rintro (rfl | mem)
+      · change 0 < result.usage (result.records.versions b.id).dataKey
+        rw [version, spec.charged (spec.commit_iff.mp ok).1]
+        exact Nat.zero_lt_succ _
+      · have ne : r.id ≠ b.id := fun eq => fresh (List.mem_map.mpr ⟨r, mem, eq⟩)
+        rw [keep _ ne]
+        exact old mem
+
+/-- Only the storage and configuration contracts constrain the input trace.
+    Authorization, write budgets and callback outcomes can vary at every step. -/
+def Compatible (q : IndexedQuery) (s : State) : List Write → Prop
+  | [] => True
+  | .insert a :: rest =>
+    a.id ∉ s.db.rows.map TokenEntry.id ∧ (a.write.schema = q.schema →
+      a.write.indexes = q.query.indexes ∧ a.write.tag = q.tag) ∧
+      Compatible q (issue s a) rest
+  | .modify m :: rest => Compatible q (change s m) rest
+
+theorem preserve (ops : List Write) (initial : Invariant q s) (valid : Compatible q s ops) :
+    Invariant q (ops.foldl applyWrite s) := by
+  induction ops generalizing s with
+  | nil => exact initial
+  | cons op rest ih =>
+    cases op with
+    | insert a =>
+      obtain ⟨fresh, config, more⟩ := valid
+      exact ih _ (insert_preserves q s a initial fresh config) more
+    | modify m => exact ih _ (change_preserves q s m initial) valid
+
+theorem reachable (ops : List Write) (valid : Compatible q empty ops) :
+    Invariant q (ops.foldl applyWrite empty) :=
+  preserve q empty ops (by constructor <;> simp [empty, Records.rows]) valid
+
 private def attempt (id : String) : Attempt :=
   let w : IndexWrite String :=
     ⟨⟨false, fun _ _ => true, ["city"], by decide, fun _ => false,
@@ -319,7 +311,8 @@ example : Invariant query (trace.foldl applyWrite empty) ∧
     (query.hits (trace.foldl applyWrite empty).db.rows).map TokenEntry.id = ["c"] := by
   refine ⟨reachable query trace ?_, rfl, ?_⟩
   · simp only [trace, mutation, Compatible]
-    exact ⟨by decide, rfl, rfl, by decide, rfl, rfl, by decide, rfl, rfl, trivial⟩
+    exact ⟨by decide, fun _ => ⟨rfl, rfl⟩, by decide, fun _ => ⟨rfl, rfl⟩,
+      by decide, fun _ => ⟨rfl, rfl⟩, trivial⟩
   · change (query.hits [newRow (attempt "c")]).map TokenEntry.id = ["c"]
     simp only [IndexedQuery.hits, IndexedQuery.candidates, List.filter_cons, List.filter_nil]
     rw [if_pos (by rfl), List.mergeSort]

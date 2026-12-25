@@ -136,11 +136,7 @@ theorem committed_change (q : IndexedQuery) (inv : Invariant q s) (c : Change)
   · split at lookup
     · contradiction
     cases lookup
-    have blocked : resolve (mutate row.id row.stored c.action c.policy c.stamp c.writes).1.status
-        true () = none := committed_mutation_blocks_resolve _ _ _ _ _ _ ok [] true ()
-    have active := expected.2.1
-    rw [active] at blocked
-    contradiction
+    exact committed_inactive _ _ _ _ _ _ ok expected.2.1
   next other =>
     have equal := distinct ((lookup_member _ inv.hashes _ _).mp lookup)
       ((lookup_member _ inv.hashes _ _).mp prior) eq
@@ -173,8 +169,15 @@ example : Invariant (AuthorizedSearch.indexed scope grants query tag) sample := 
 #guard runSearch (bindQuery scope grants query) {}
     (AuthorizedSearch.attempts scope grants query tag sample.db.rows fun _ => {}) ==
   some [[("city", ⟨.denied, .unavailable, none⟩), ("building", ⟨.masked, .present, some [42]⟩)]]
-#guard (runSearch (bindQuery scope grants query) {}
-    (AuthorizedSearch.attempts scope grants query tag sample.db.rows
-      fun _ => { decryptOK := false })).isNone
+
+/-- A successful revoke changes discovery on the next search with identical grants. -/
+private def revokeSample : Change :=
+  ⟨⟨[97], "v1", fun _ => "h"⟩,
+    ⟨List.replicate 64 97, (Token.valid_token_iff _).mp (by decide)⟩,
+    .revoke, fun _ _ => true, 1, 1⟩
+
+#guard runSearch (bindQuery scope grants query) {}
+    (AuthorizedSearch.attempts scope grants query tag (change sample revokeSample).db.rows
+      fun _ => {}) == some []
 
 end Azukari.Vault.ReadConsistency
