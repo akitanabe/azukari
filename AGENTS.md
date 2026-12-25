@@ -13,6 +13,10 @@ Keep these responsibilities separate. Azukari provides `Vault` and `VaultSearch`
 - **TypedVault** binds the request's `AccessContext` and delegates domain operations such as `findByPostalCode()` to library APIs.
 - **VaultDTO** exposes `Record` fields under domain names and conveys each field's value and disclosure state through `DisclosureValue`.
 
+## Formal Verification
+
+When adding a formal module or changing behavior covered by Lean, follow the [formal verification workflow](formal/README.md) ([日本語](formal/README.ja.md)). Treat the Lean specification as authoritative and use the full module name for Pest groups. Review dependent modules and PHP callers, then run the Lean build and conformance tests.
+
 ## Development Commands
 
 Use PHP 8.5 or later with Composer, OpenSSL, PDO, and PDO SQLite. The dev container in `.devcontainer/` also provides a MySQL service for integration testing.

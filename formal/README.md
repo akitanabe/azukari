@@ -1,0 +1,35 @@
+# Developing with Lean 4
+
+English · [日本語](README.ja.md)
+
+For behavior covered by formal verification, **the Lean specification is the source of truth**. A proof establishes that the model satisfies the specification under its stated assumptions. Pest tests check how the PHP implementation behaves through its public API.
+
+## Add a module
+
+1. **Identify one decision or state transition.** Start with a small, independently testable requirement. For existing PHP code, compare its behavior with the intended requirement before formalizing it.
+2. **Specify the requirement.** Define the inputs, assumptions, and required properties in Lean. For example, [CanSearch.lean](Azukari/Authorization/CanSearch.lean) expresses the permission rule as the proposition `SearchPermitted`.
+3. **Model the behavior.** Define the operation separately, as in `canSearch`. Import existing modules and reuse their guarantees. When composing operations, check that each step meets the next step's assumptions.
+4. **Prove the properties.** Connect the model to the specification, as in `can_search_iff`. Include examples that satisfy the assumptions and exercise both success and rejection where applicable. Import the module from [Azukari.lean](Azukari.lean) so the default build checks it.
+5. **Test and implement in PHP.** Give the Pest test a behavior-focused name and use the full Lean module name as its group. Cover all input combinations when practical. For behavior changes, confirm the test fails before updating PHP, then make it pass and refactor.
+
+## Change a requirement
+
+- Trace imports back to dependent modules and check PHP callers and tests. For example, a change to [CanSearch](Azukari/Authorization/CanSearch.md) affects both schema and row checks.
+- Change the Lean specification first. Run the build against the existing model, then update the model and rerun the proofs. Investigate failures before changing theorem statements.
+- Explain any lost guarantee or stronger assumption and its impact in the change description. Never weaken a claim just to make a proof pass. Review the specification, proofs, tests, and PHP changes together.
+
+## What to document
+
+Use the full module name as the identifier. Add adjacent `<Module>.md` and `<Module>.ja.md` only when maintainers need context such as design rationale, security risks, or limits of the model. Update both languages together. Avoid copying decision tables, theorem lists, or import graphs by hand. Shared architectural context can live in the repository's `docs/` directory when needed.
+
+## Verify a change
+
+Use the [pinned Lean toolchain](lean-toolchain) and the [PHP dependencies](../README.md). Run these commands from the repository root, replacing the example group with the module under review.
+
+```sh
+(cd formal && lake build)
+vendor/bin/pest --group Azukari.Authorization.CanSearch
+vendor/bin/pest --testsuite=Integration
+```
+
+Confirm that the group ran the expected cases. Check for unfinished proofs (`sorry`, `admit`) and avoid introducing new axioms. A successful build alone does not rule out placeholders. For PHP changes, also run the applicable [repository checks](../AGENTS.md).
