@@ -91,7 +91,7 @@ it('resolves records across connections with batch order and field permissions',
         ->toBe(Disclosure::Denied)
         ->and($operatorRecord->read('postal_code')->disclosure)
         ->toBe(Disclosure::Masked);
-});
+})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
 
 it('defers payload errors to the affected record without blocking other batch reads', function (): void {
     $damaged = $this->vault->issue($this->admin, sample_address());
@@ -105,7 +105,7 @@ it('defers payload errors to the affected record without blocking other batch re
         ->toThrow(VaultException::class)
         ->and($second->read('city')->value)
         ->toBe('大阪市');
-});
+})->group('Azukari.Record.ReaderLifecycle');
 
 it('rejects the entire batch when a token cannot be joined to its payload in the current scope', function (
     string $_database,

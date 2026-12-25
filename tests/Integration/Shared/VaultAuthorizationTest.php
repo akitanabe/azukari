@@ -43,7 +43,7 @@ it('allows a reader to resolve but never revoke or erase', function (): void {
         ->toThrow(VaultException::class)
         ->and($this->restricted->resolve($reader, $this->token)->read('city')->value)
         ->toBe('千代田区');
-});
+})->group('Azukari.Authorization.OperationAuthorization');
 
 it('allows revocation without read or erasure permission', function (): void {
     $revoker = new AccessContext('revoker');
@@ -62,7 +62,7 @@ it('allows revocation without read or erasure permission', function (): void {
         ->toBe(1)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
         ->toBe(1);
-});
+})->group('Azukari.Authorization.OperationAuthorization');
 
 it('allows erasure without read or revocation permission', function (): void {
     $eraser = new AccessContext('eraser');
@@ -79,4 +79,4 @@ it('allows erasure without read or revocation permission', function (): void {
         ->toBe(0)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
         ->toBe(0);
-});
+})->group('Azukari.Authorization.OperationAuthorization');

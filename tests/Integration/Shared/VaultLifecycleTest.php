@@ -159,7 +159,7 @@ it('preserves the first revocation time and erases only the revoked record', fun
         ->toBe(1)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
         ->toBe(1);
-});
+})->group('Azukari.Vault.MutationConsistency');
 
 it('requires authorization again for a revoked token and releases the transaction after denial', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -182,7 +182,7 @@ it('requires authorization again for a revoked token and releases the transactio
 
     $this->vault->erase($this->admin, $token);
     expect((int) $other->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())->toBe(0);
-});
+})->group('Azukari.Vault.Revoke', 'Azukari.Vault.Erase');
 
 it('keeps stored rows intact when revoke and erase cannot identify a token in scope', function (
     string $_database,

@@ -65,7 +65,7 @@ it('requests one dense list of distinct hashes from a batch store and preserves 
     $vault = new Vault($store, new Schema('address', ['city' => false]), address_authorizer(), $keys);
 
     expect($vault->resolveMany(new AccessContext('admin'), [$first, $first, $second]))->toHaveCount(3);
-});
+})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
 
 it('rejects an active transaction before asking the store to write', function (string $operation): void {
     $store = $this->createMock(VaultStore::class);
@@ -76,4 +76,4 @@ it('rejects an active transaction before asking the store to write', function (s
     $token = new Token(str_repeat('a', times: 64));
 
     expect(fn() => $vault->$operation(new AccessContext('admin'), $token))->toThrow(VaultException::class);
-})->with(['revoke', 'erase']);
+})->with(['revoke', 'erase'])->group('Azukari.Storage.TransactionBoundary', 'Azukari.Storage.GuardedOperations');

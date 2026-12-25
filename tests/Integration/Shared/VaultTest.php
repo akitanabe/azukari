@@ -100,13 +100,13 @@ it('returns only the allowed disclosures and preserves the distinction between d
         ->toBe(Disclosure::Denied)
         ->and($this->vault->resolve($this->admin, $token)->read('building')->disclosure)
         ->toBe(Disclosure::Full);
-});
+})->group('Azukari.Record.EffectiveDisclosure', 'Azukari.Record.DiscloseField');
 
 it('rejects resolution by an unauthorized subject', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
 
     expect(fn() => $this->vault->resolve(new AccessContext('stranger'), $token))->toThrow(VaultException::class);
-});
+})->group('Azukari.Authorization.CanResolve', 'Azukari.Vault.Resolve');
 
 it('fails closed when stored ciphertext fails authentication', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -117,7 +117,7 @@ it('fails closed when stored ciphertext fails authentication', function (): void
 
     $record = $this->vault->resolve($this->admin, $token);
     expect(fn() => $record->read('city'))->toThrow(VaultException::class);
-});
+})->group('Azukari.Record.ReaderLifecycle');
 
 it('rejects issuance after the data key reaches its encryption limit across connections', function (): void {
     $this->pdo->exec("INSERT INTO vault_encryption_usage (key_version, attempts) VALUES ('data-1', 16777215)");

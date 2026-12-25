@@ -45,3 +45,5 @@ vendor/bin/pest --testsuite=Integration
 ```
 
 Confirm that the group ran the expected cases. Check for unfinished proofs (`sorry`, `admit`) and avoid introducing new axioms. A successful build alone does not rule out placeholders. For PHP changes, also run the applicable [repository checks](../AGENTS.md).
+
+Run `bash formal/check-groups.sh` to compare module imports with the groups discovered by Pest and list cases outside those groups. When reviewing an existing test, assign a module only if the test exercises a property it models. Leave checks of external behavior ungrouped unless they also check a modeled property.

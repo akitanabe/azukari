@@ -49,7 +49,7 @@ it('stores new writes and counts encryption attempts under the new data key only
         ->fetchAll(PDO::FETCH_KEY_PAIR);
 
     expect($records)->toEqual(['data-1' => 1, 'data-2' => 2])->and($usage)->toEqual(['data-1' => 1, 'data-2' => 2]);
-});
+})->group('Azukari.Storage.EncryptionUsage');
 
 it('fails only the old record read when the old data key is unavailable', function (): void {
     unset($this->dataKeys['data-1']);

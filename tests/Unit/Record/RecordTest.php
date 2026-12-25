@@ -24,7 +24,7 @@ it('rejects a field outside the schema', function (): void {
         ->toBe('Tokyo')
         ->and(fn() => $this->record->read('unknown'))
         ->toThrow(VaultException::class);
-});
+})->group('Azukari.Record.ReaderLifecycle');
 
 it('keeps both stored and disclosed data out of debug output and serialization', function (): void {
     $this->cipher->method('decrypt')->willReturn('{"city":"Tokyo"}');

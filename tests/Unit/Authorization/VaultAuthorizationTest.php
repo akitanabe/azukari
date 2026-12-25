@@ -30,7 +30,11 @@ it('does not consume an encryption attempt or insert a record when issuance is d
     $vault = new Vault($store, new Schema('address', ['city' => false]), $policy, address_keys());
 
     expect(fn() => $vault->issue($context, ['city' => '東京']))->toThrow(VaultException::class);
-});
+})->group(
+    'Azukari.Authorization.OperationAuthorization',
+    'Azukari.Authorization.RequestConsistency',
+    'Azukari.Vault.Issue',
+);
 
 it('checks full permission for the requested field before fetching search candidates', function (
     AccessDecision $decision,
@@ -54,7 +58,11 @@ it('checks full permission for the requested field before fetching search candid
     'different field' => new AccessDecision(true, ['building' => Disclosure::Full]),
     'masked only' => new AccessDecision(true, ['city' => Disclosure::Masked]),
     'field denied' => new AccessDecision(true, ['city' => Disclosure::Denied]),
-]);
+])->group(
+    'Azukari.Authorization.CanSearch',
+    'Azukari.Authorization.RequestConsistency',
+    'Azukari.Search.SearchEligibility',
+);
 
 it('allows a search with full permission for just the selected field', function (): void {
     $store = $this->createMock(BlindIndexStore::class);
@@ -65,4 +73,4 @@ it('allows a search with full permission for just the selected field', function 
     $search = new VaultSearch($store, indexed_schema(), $policy, address_keys());
 
     expect($search->searchExact(new AccessContext('operator'), 'city', '東京'))->toBe([]);
-});
+})->group('Azukari.Authorization.CanSearch', 'Azukari.Search.SearchEligibility');

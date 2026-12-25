@@ -13,13 +13,13 @@ it('requires each blind index to name a distinct schema field', function (array 
 })->with([
     'unknown field' => [['country']],
     'duplicate field' => [['city', 'city']],
-]);
+])->group('Azukari.Record.SchemaValidity');
 
 it('normalizes fields in schema order and preserves explicit nulls', function (): void {
     $schema = new Schema('address', ['city' => false, 'building' => true]);
 
     expect($schema->normalize(['building' => null, 'city' => '東京']))->toBe(['city' => '東京', 'building' => null]);
-});
+})->group('Azukari.Record.Normalize');
 
 it('rejects invalid input at issuance', function (mixed $input): void {
     $schema = new Schema('address', ['city' => false, 'building' => true]);
@@ -31,7 +31,7 @@ it('rejects invalid input at issuance', function (mixed $input): void {
     'unknown field' => [['city' => '東京', 'building' => null, 'country' => '日本']],
     'null in a required field' => [['city' => null, 'building' => null]],
     'non-string value' => [['city' => '東京', 'building' => 123]],
-]);
+])->group('Azukari.Record.Normalize');
 
 it('distinguishes missing fields from explicit nulls on disclosure', function (Disclosure $permission): void {
     $schema = new Schema('address', ['building' => true], ['building' => static fn(string $value): string => '***']);
@@ -41,7 +41,7 @@ it('distinguishes missing fields from explicit nulls on disclosure', function (D
         ->toEqual(new DisclosureValue($permission, ValueState::Missing))
         ->and($schema->disclose(['building' => null], $permissions)['building'])
         ->toEqual(new DisclosureValue($permission, ValueState::Present));
-})->with([Disclosure::Full, Disclosure::Masked]);
+})->with([Disclosure::Full, Disclosure::Masked])->group('Azukari.Record.DiscloseField');
 
 it('applies the configured mask only for masked disclosure', function (): void {
     $schema = new Schema(
@@ -55,7 +55,7 @@ it('applies the configured mask only for masked disclosure', function (): void {
         ->toEqual(new DisclosureValue(Disclosure::Masked, ValueState::Present, 'T***'))
         ->and($schema->disclose($payload, ['city' => Disclosure::Full])['city'])
         ->toEqual(new DisclosureValue(Disclosure::Full, ValueState::Present, 'Tokyo'));
-});
+})->group('Azukari.Record.DiscloseField');
 
 it('hides both value and presence when disclosure is denied', function (array $permissions): void {
     $schema = new Schema('address', ['city' => true]);
@@ -71,7 +71,7 @@ it('hides both value and presence when disclosure is denied', function (array $p
     'implicit denial' => [[]],
     'explicit denial' => [['city' => Disclosure::Denied]],
     'no mask configured' => [['city' => Disclosure::Masked]],
-]);
+])->group('Azukari.Record.EffectiveDisclosure', 'Azukari.Record.DiscloseField');
 
 it('rejects invalid schema names', function (string $name): void {
     expect(fn() => new Schema($name, ['city' => false]))->toThrow(VaultException::class);
@@ -81,7 +81,7 @@ it('rejects invalid schema names', function (string $name): void {
     'uppercase' => 'Address',
     'separator' => 'home-address',
     'trailing newline' => "address\n",
-]);
+])->group('Azukari.Record.SchemaValidity');
 
 it('preserves empty strings and zero strings on disclosure', function (): void {
     $schema = new Schema('address_v2', ['city' => false, 'building' => true]);
@@ -94,4 +94,4 @@ it('preserves empty strings and zero strings on disclosure', function (): void {
         ->toEqual(new DisclosureValue(Disclosure::Full, ValueState::Present, ''))
         ->and($values['building'])
         ->toEqual(new DisclosureValue(Disclosure::Full, ValueState::Present, '0'));
-});
+})->group('Azukari.Record.DiscloseField');

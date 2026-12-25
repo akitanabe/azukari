@@ -35,7 +35,7 @@ it('resolves an address with the field disclosures of the subject bound at creat
         ->toBe(Disclosure::Full)
         ->and($fullAddress->building->value)
         ->toBeNull();
-});
+})->group('Azukari.Record.ReaderLifecycle', 'Azukari.Record.DiscloseRecord');
 
 it('defers payload authentication until reading an address property', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -245,4 +245,4 @@ it('distinguishes missing fields from stored nulls without revealing denied fiel
         ->toEqual($currentDisclosure->building)
         ->and(fn() => $this->vault->issue($this->admin, $oldData))
         ->toThrow(VaultException::class);
-});
+})->group('Azukari.Record.DiscloseRecord', 'Azukari.Record.Normalize');

@@ -19,7 +19,7 @@ it('indexes empty strings but skips null and unconfigured fields', function (): 
         'building' => null,
         'street' => '東京',
     ]))->toBe([BlindIndex::tag($key, 'address', 'city', '')]);
-});
+})->group('Azukari.Search.IndexSelection');
 
 it('separates exact matches by key, schema, field and value bytes', function (): void {
     $key = str_repeat('i', times: 32);
