@@ -55,9 +55,14 @@ trait PdoRecordLookup
              WHERE i.tag = ? AND t.schema_name = ? AND t.revoked_at IS NULL ORDER BY t.id",
             [$tag, $this->schema->name],
         );
+        // Finish the SELECT before callbacks can reuse this connection. An open SQLite
+        // cursor can otherwise retain a snapshot even when inTransaction() is false.
+        $candidates = [];
         while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
-            yield self::storedRecord($row);
+            $candidates[] = self::storedRecord($row);
         }
+
+        yield from $candidates;
     }
 
     /**

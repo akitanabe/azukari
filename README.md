@@ -147,6 +147,8 @@ $records = $search->searchExact($support, 'reference', 'CTR-2026-1234');
 
 The demo grants no search permission. The [authorizer](src/Core/Authorization/VaultAuthorizer.php) must grant `Operation::Search` with `Disclosure::Full` on the requested field, first for the schema (null record ID) and then for each candidate. `Operation::Resolve` separately controls access to each candidate and the disclosure of its fields. `VaultSearch` decrypts candidates that pass both checks and verifies the exact value before returning matches.
 
+The PDO stores buffer encrypted candidates before the first row-level check. Memory use grows with the candidate set. A search already in progress can finish with those rows. Later operations on the same dedicated connection see committed revocations and erasures. Keep unrelated SQL cursors off this connection.
+
 Equal values in the same indexed field produce equal tags, revealing their frequency to the database. Choose fields accordingly. Only newly issued records receive tags. Adding an index or changing the index key requires rebuilding tags for existing data. Azukari does not backfill them automatically.
 
 ## Using TypedVault and VaultDTO in your domain

@@ -108,6 +108,28 @@ def afterMutation (db : TokenTable ι) (hash : String) (row : TokenEntry ι)
     if updated.status = .missing then none else some { row with stored := updated }
   else db k
 
+/-- Once this record is revoked or erased, even a different policy cannot
+    authorize a fresh read through its token. -/
+theorem fresh_read_after_mutation (ctx : Lookup) (db : TokenTable ι) (next : ReadRequest ι)
+    (row : TokenEntry ι) (action : Mutation) (p : Policy ι) (stamp writes : Nat)
+    (committed : (mutate row.id row.stored action p stamp writes).2 = true) :
+    let updated := (mutate row.id row.stored action p stamp writes).1
+    resolveToken ctx (afterMutation db (ctx.digest next.token) row updated) next = none := by
+  intro updated
+  have blocked : resolve updated.status true () = none :=
+    committed_mutation_blocks_resolve row.id row.stored action p stamp writes committed [] true ()
+  cases h : resolveToken ctx (afterMutation db (ctx.digest next.token) row updated) next with
+  | none => rfl
+  | some snapshot =>
+    obtain ⟨fresh, ⟨lookup, _, _, _⟩, active, _, _⟩ := (resolve_token_iff ..).mp h
+    simp only [afterMutation, if_true] at lookup
+    split at lookup
+    · contradiction
+    · cases lookup
+      change updated.status = .active at active
+      rw [active] at blocked
+      contradiction
+
 /-- Extend the fresh-ID issuance model with the unique token_hash constraint.
     A conflicting insert cannot replace an existing record. -/
 def registerIssue (ctx : Lookup) (db : TokenTable ι) (w : IndexWrite ι)

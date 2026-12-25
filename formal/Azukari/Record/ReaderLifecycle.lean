@@ -131,20 +131,8 @@ theorem held_reader_after_mutation (ctx : Lookup) (db : TokenTable ι) (req next
   rw [found] at atHash
   cases atHash
   constructor
-  · let updated := (mutate row.id row.stored action p stamp writes).1
-    have blocked : resolve updated.status true () = none :=
-      committed_mutation_blocks_resolve row.id row.stored action p stamp writes committed [] true ()
-    cases h : resolveToken ctx (afterMutation db (ctx.digest req.token) row updated) next with
-    | none => rfl
-    | some snapshot =>
-      obtain ⟨fresh, ⟨lookup, _, _, _⟩, active, _, _⟩ := (resolve_token_iff ..).mp h
-      simp only [afterMutation, same, if_true] at lookup
-      split at lookup
-      · contradiction
-      · cases lookup
-        change updated.status = .active at active
-        rw [active] at blocked
-        contradiction
+  · rw [← same]
+    exact fresh_read_after_mutation ctx db next row action p stamp writes committed
   · rw [(first_read r key).1]
     simp [expected, known, ← captured]
 
