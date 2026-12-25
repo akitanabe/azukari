@@ -8,7 +8,10 @@ import Azukari.Record.FieldValidation
 import Azukari.Record.Normalize
 import Azukari.Record.SchemaValidity
 import Azukari.Search.CandidateEligibility
+import Azukari.Search.IndexSelection
 import Azukari.Search.MatchesExact
+import Azukari.Search.SearchEligibility
+import Azukari.Search.SearchExact
 import Azukari.Storage.EncryptionUsage
 import Azukari.Storage.StorageConsistency
 import Azukari.Storage.TransactionBoundary

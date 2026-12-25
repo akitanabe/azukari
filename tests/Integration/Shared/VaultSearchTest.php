@@ -38,14 +38,46 @@ it('matches only the selected field exactly and excludes revoked and erased reco
         ->toBe([])
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
         ->toBe(3);
-});
+
+    $this->indexed->erase($this->admin, $a);
+    $stillVisible = $reader->searchExact($this->admin, 'building', '中央区');
+    expect($reader->searchExact($this->admin, 'city', '中央区'))
+        ->toBe([])
+        ->and($stillVisible)
+        ->toHaveCount(1)
+        ->and($stillVisible[0]->read('city')->value)
+        ->toBe('中央区東')
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
+        ->toBe(2);
+})->group('Azukari.Search.SearchExact');
 
 it('separates tags by field and omits null values', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '東京']);
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
     $tags = $this->pdo->query('SELECT tag FROM vault_blind_indexes')->fetchAll(PDO::FETCH_COLUMN);
     expect($tags)->toHaveCount(3)->and(array_unique($tags))->toHaveCount(2)->and($tags)->not->toContain('東京');
-});
+})->group('Azukari.Search.IndexSelection');
+
+it('indexes empty strings but skips null and unconfigured fields', function (): void {
+    $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['building']);
+    $store = vault_store($this->pdo, $schema);
+    $vault = new Vault($store, $schema, address_authorizer(), address_keys());
+    $search = new VaultSearch($store, $schema, address_authorizer(), address_keys());
+    $vault->issue($this->admin, ['city' => 'A', 'building' => '']);
+    $vault->issue($this->admin, ['city' => 'B', 'building' => null]);
+
+    $matches = $search->searchExact($this->admin, 'building', '');
+    expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
+        ->toBe(1)
+        ->and($matches)
+        ->toHaveCount(1)
+        ->and($matches[0]->read('city')->value)
+        ->toBe('A')
+        ->and($search->searchExact($this->admin, 'building', 'B'))
+        ->toBe([])
+        ->and(fn() => $search->searchExact($this->admin, 'city', 'A'))
+        ->toThrow(VaultException::class);
+})->group('Azukari.Search.IndexSelection', 'Azukari.Search.SearchEligibility', 'Azukari.Search.SearchExact');
 
 it('rejects unauthorized or unconfigured searches even without hits', function (): void {
     $unindexed = AddressVault::schema();
@@ -62,7 +94,7 @@ it('rejects unauthorized or unconfigured searches even without hits', function (
         ->toThrow(VaultException::class)
         ->and(fn() => $this->search->searchExact($this->admin, 'unknown', 'x'))
         ->toThrow(VaultException::class);
-});
+})->group('Azukari.Search.SearchEligibility');
 
 it('requires explicit full search permission even for a masked field', function (): void {
     $policy = new class implements VaultAuthorizer {
@@ -73,7 +105,7 @@ it('requires explicit full search permission even for a masked field', function 
     };
     $search = indexed_vault_search($this->pdo, $policy);
     expect(fn() => $search->searchExact($this->admin, 'city', '東京'))->toThrow(VaultException::class);
-})->group('Azukari.Authorization.CanSearch');
+})->group('Azukari.Authorization.CanSearch', 'Azukari.Search.SearchEligibility');
 
 it('requires full search permission at both schema and row levels', function (
     string $_database,
@@ -123,17 +155,17 @@ it('requires full search permission at both schema and row levels', function (
     'refused, masked' => [false, Disclosure::Masked, false],
     'refused, denied' => [false, Disclosure::Denied, false],
     'refused, missing' => [false, null, false],
-])->group('Azukari.Authorization.CanSearch');
+])->group('Azukari.Authorization.CanSearch', 'Azukari.Search.SearchEligibility');
 
 it('checks row search and resolve permissions before decrypting and only discloses allowed fields', function (): void {
     $ids = [];
-    $buildings = ['A', 'B', 'C'];
+    $buildings = ['A', 'B', 'C', 'D', 'E', 'F'];
     foreach ($buildings as $building) {
         $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => $building]);
         $current = $this->pdo->query('SELECT id FROM vault_tokens')->fetchAll(PDO::FETCH_COLUMN);
         $ids[] = array_values(array_diff($current, $ids))[0];
     }
-    // Both denied candidates must precede the allowed one, regardless of random ID assignment.
+    // Both denied candidates must precede the allowed ones, regardless of random ID assignment.
     $buildingById = array_combine($ids, $buildings);
     sort($ids, SORT_STRING);
     $this->pdo
@@ -158,13 +190,15 @@ it('checks row search and resolve permissions before decrypting and only disclos
         }
     };
     $matches = indexed_vault_search($this->pdo, $policy)->searchExact($this->admin, 'city', '中央区');
-    expect($matches)
-        ->toHaveCount(1)
-        ->and($matches[0]->read('city')->disclosure)
-        ->toBe(Disclosure::Denied)
-        ->and($matches[0]->read('building')->value)
-        ->toBe($buildingById[$ids[2]]);
-});
+
+    $visible = array_map(static fn(string $id): string => $buildingById[$id], array_slice($ids, offset: 2));
+    $actual = [];
+    foreach ($matches as $match) {
+        expect($match->read('city')->disclosure)->toBe(Disclosure::Denied);
+        $actual[] = $match->read('building')->value;
+    }
+    expect($actual)->toBe($visible);
+})->group('Azukari.Search.SearchExact');
 
 it('reads a candidate data key only for active rows allowed by both operations', function (
     string $_database,
@@ -239,7 +273,7 @@ it('compares the decrypted field byte for byte even for identical index tags', f
     'Unicode normalization' => ['é', ['city' => 'é', 'building' => "e\u{0301}"]],
     'missing field' => ['', ['city' => '']],
     'explicit null' => ['', ['city' => '', 'building' => null]],
-])->group('Azukari.Search.MatchesExact');
+])->group('Azukari.Search.MatchesExact', 'Azukari.Search.SearchExact');
 
 it('rejects a false candidate after decrypting its actual value', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
@@ -248,7 +282,7 @@ it('rejects a false candidate after decrypting its actual value', function (): v
     $this->pdo->prepare('UPDATE vault_blind_indexes SET tag = ?')->execute([$tag]);
     $matches = $this->search->searchExact($this->admin, 'city', '東京');
     expect($matches)->toHaveCount(1)->and($matches[0]->read('city')->value)->toBe('東京');
-})->group('Azukari.Search.MatchesExact');
+})->group('Azukari.Search.MatchesExact', 'Azukari.Search.SearchExact');
 
 it('rejects searches inside a caller transaction', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
@@ -352,7 +386,7 @@ it('returns matches in ascending internal ID order across connections', function
     $reader = indexed_vault_search($this->database->connect());
     $matches = $reader->searchExact($this->admin, 'city', '東京');
     expect(array_map(static fn(Record $record): string => $record->read('building')->value, $matches))->toBe($expected);
-});
+})->group('Azukari.Search.SearchExact');
 
 it('searches and discloses records using the payload format configured on the writer', function (): void {
     $schema = indexed_schema();
