@@ -12,6 +12,7 @@ use Azukari\Core\Record\ValueState;
 use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
+use Azukari\Example\AddressVault;
 
 it('resolves an address with the field disclosures of the subject bound at creation', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -43,7 +44,7 @@ it('defers payload authentication until reading an address property', function (
     $address = address_vault_for($this->pdo, $this->admin)->resolve($token);
 
     expect(fn() => $address->city)->toThrow(VaultException::class);
-});
+})->group('Azukari.Record.ReaderLifecycle');
 
 it('reuses the disclosed address fields after the first property read', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -76,7 +77,56 @@ it('reuses the disclosed address fields after the first property read', function
         ->toBe(Disclosure::Denied)
         ->and($dataKeyReads)
         ->toBe(2);
-});
+})->group('Azukari.Record.ReaderLifecycle');
+
+it('retains the projection when the first field requested is unknown', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $reads = 0;
+    $keys = address_keys(static function () use (&$reads): void {
+        ++$reads;
+    });
+    $schema = AddressVault::schema();
+    $vault = new Vault(new SqliteVaultStore($this->pdo, $schema), $schema, address_authorizer(), $keys);
+    $record = $vault->resolve(new AccessContext('operator'), $token);
+    expect($reads)
+        ->toBe(0)
+        ->and(fn() => $record->read('unknown'))
+        ->toThrow(VaultException::class)
+        ->and($reads)
+        ->toBe(1)
+        ->and($record->read('city')->value)
+        ->toBe('千代田区')
+        ->and($record->read('street')->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and(fn() => $record->read('unknown'))
+        ->toThrow(VaultException::class)
+        ->and($reads)
+        ->toBe(1);
+})->group('Azukari.Record.ReaderLifecycle');
+
+it('retries a failed load and reuses the first successful projection', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $reads = 0;
+    $onDataKeyRead = static function () use (&$reads): void {
+        ++$reads;
+        if ($reads === 1) {
+            throw new RuntimeException('Temporary key provider failure');
+        }
+    };
+    $address = address_vault_for($this->pdo, new AccessContext('operator'), onDataKeyRead: $onDataKeyRead)->resolve(
+        $token,
+    );
+    expect(fn() => $address->city)
+        ->toThrow(VaultException::class)
+        ->and($reads)
+        ->toBe(1)
+        ->and($address->city->value)
+        ->toBe('千代田区')
+        ->and($address->postalCode->value)
+        ->toBe('100-****')
+        ->and($reads)
+        ->toBe(2);
+})->group('Azukari.Record.ReaderLifecycle');
 
 it('rejects serialization of an address bound to the current request', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
@@ -97,7 +147,7 @@ it('rejects new resolutions after token revocation or erasure', function (string
         ->toThrow(VaultException::class)
         ->and($address->city->value)
         ->toBe('千代田区');
-})->with(['revoke', 'erase']);
+})->with(['revoke', 'erase'])->group('Azukari.Record.ReaderLifecycle');
 
 it('uses the field permissions decided when each address is resolved', function (): void {
     $authorizer = new class implements VaultAuthorizer {
@@ -120,8 +170,10 @@ it('uses the field permissions decided when each address is resolved', function 
         ->and($city->disclosure)
         ->toBe(Disclosure::Denied)
         ->and($city->value)
-        ->toBeNull();
-});
+        ->toBeNull()
+        ->and($address->city->disclosure)
+        ->toBe(Disclosure::Full);
+})->group('Azukari.Record.ReaderLifecycle');
 
 it('distinguishes missing fields from stored nulls without revealing denied fields', function (): void {
     $oldSchema = new Schema('address', ['prefecture' => false, 'city' => false, 'street' => false]);
