@@ -4,6 +4,18 @@ English · [日本語](README.ja.md)
 
 For behavior covered by formal verification, **the Lean specification is the source of truth**. A proof establishes that the model satisfies the specification under its stated assumptions. Pest tests check how the PHP implementation behaves through its public API.
 
+## Scope and proof quality
+
+Prioritize Azukari's decisions about access, disclosure, and record state. Compose the small proofs to check guarantees across operations. State what the model expects from callers, policy decisions, masks, and storage. Treat the PHP runtime, database engine, and cryptographic libraries as external dependencies. A model of a transaction, for example, relies on the store honoring its rollback contract.
+
+Write the requirement independently of the algorithm. Keep important invariants as separate theorems. Show that the assumptions can hold and cover success, rejection, and boundary cases. A proof with impossible assumptions cannot justify a behavior. Identify the PHP operation and observable outcomes that correspond to the model.
+
+## Decisions and commits
+
+Choose module boundaries, proof techniques, work order, and internal refactors as needed. When the implementation clearly violates an established requirement, reproduce it with a failing test and fix it. Ask the user before deciding an ambiguous requirement, changing a security policy, or breaking a public API. Continue work that does not depend on that decision.
+
+Commit each verified requirement or related set of modules locally after running the Lean build, tests, and static checks. Use a short imperative English subject. Push or open a pull request only on explicit request.
+
 ## Add a module
 
 1. **Identify one decision or state transition.** Start with a small, independently testable requirement. For existing PHP code, compare its behavior with the intended requirement before formalizing it.

@@ -17,6 +17,8 @@ Keep these responsibilities separate. Azukari provides `Vault` and `VaultSearch`
 
 When adding a formal module or changing behavior covered by Lean, follow the [formal verification workflow](formal/README.md) ([日本語](formal/README.ja.md)). Treat the Lean specification as authoritative and use the full module name for Pest groups. Review dependent modules and PHP callers, then run the Lean build and conformance tests.
 
+Choose module boundaries, proof techniques, work order, and internal refactors independently. Fix an unambiguous implementation defect after reproducing it with a failing test. Ask the user to decide ambiguous requirements, security design choices, or breaking public API changes before making the affected change. Continue independent work while waiting.
+
 ## Development Commands
 
 Use PHP 8.5 or later with Composer, OpenSSL, PDO, and PDO SQLite. The dev container in `.devcontainer/` also provides a MySQL service for integration testing.
@@ -42,4 +44,4 @@ Follow the [mutation testing policy](docs/testing.md). Detect every Must mutatio
 
 ## Commits and Pull Requests
 
-Follow the history's short, imperative commit subjects, such as “Split vault tests by behavior.” Explain the motivation in the commit body when it needs context. In pull requests, summarize the behavior change, link the relevant issue when one exists, and list the checks you ran. Call out public API or migration changes and update both READMEs when user-facing examples change.
+Run the Lean build, tests, and static checks before committing each verified requirement or related set of modules locally. Use a short imperative subject in English, such as “Split vault tests by behavior.” Push or open a pull request only when explicitly requested. Explain the motivation in the commit body when it needs context. In pull requests, summarize the behavior change, link the relevant issue when one exists, and list the checks you ran. Call out public API or migration changes and update both READMEs when user-facing examples change.
