@@ -44,7 +44,7 @@ it('resolves tokens individually when the store has no batch support', function 
     $vault = new Vault($store, new Schema('address', ['city' => false]), address_authorizer(), $keys);
 
     expect($vault->resolveMany(new AccessContext('admin'), [$token]))->toHaveCount(1);
-});
+})->group('Azukari.Vault.BatchAuthorization', 'Azukari.Vault.BatchEquivalence');
 
 it('requests one dense list of distinct hashes from a batch store and preserves duplicates in the result', function (): void {
     $first = new Token(str_repeat('a', times: 64));

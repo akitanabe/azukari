@@ -162,4 +162,4 @@ it('captures a separate authorization decision for each occurrence of the same t
         ->toThrow(VaultException::class)
         ->and(fn() => $denied->resolveMany($this->admin, [$token, $token, $token]))
         ->toThrow(VaultException::class);
-})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
+})->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence', 'Azukari.Vault.BatchAuthorization');

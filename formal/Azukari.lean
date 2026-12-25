@@ -12,6 +12,7 @@ import Azukari.Record.PayloadVersion
 import Azukari.Record.ReaderLifecycle
 import Azukari.Record.SchemaSnapshot
 import Azukari.Record.SchemaValidity
+import Azukari.Search.AuthorizedSearch
 import Azukari.Search.CandidateEligibility
 import Azukari.Search.DecryptionOrder
 import Azukari.Search.IndexConsistency
@@ -32,6 +33,7 @@ import Azukari.Storage.SqliteSettings
 import Azukari.Storage.StorageConsistency
 import Azukari.Storage.TransactionBoundary
 import Azukari.Token.TokenValidity
+import Azukari.Vault.BatchAuthorization
 import Azukari.Vault.BatchEquivalence
 import Azukari.Vault.Erase
 import Azukari.Vault.IndexedIssue
