@@ -4,16 +4,34 @@ declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
 
+require_once __DIR__ . '/Support/SqliteDatabase.php';
+require_once __DIR__ . '/Support/MysqlDatabase.php';
+
+dataset('databases', ['sqlite' => SqliteDatabase::class, 'mysql' => MysqlDatabase::class]);
+
+pest()->in('Integration/Sqlite', 'Example')->beforeEach(function (): void {
+    $this->database = new SqliteDatabase();
+});
+
+pest()->in('Integration/Mysql')->beforeEach(function (): void {
+    $this->database = new MysqlDatabase();
+});
+
+pest()->in('Integration/Shared')->beforeEach(function (): void {
+    $database = $this->providedData()[0];
+    $this->database = new $database();
+});
+
 pest()
-    ->in('Integration/Sqlite', 'Example')
+    ->in('Integration', 'Example')
     ->beforeEach(function (): void {
-        $this->path = tempnam(sys_get_temp_dir(), prefix: 'vault-test-');
-        $this->pdo = open_vault_database($this->path);
-        $this->pdo->exec(file_get_contents(__DIR__ . '/../example/migrations/001_address.sql'));
+        $this->pdo = $this->database->connect();
+        $this->database->migrate($this->pdo);
         $this->vault = address_vault($this->pdo);
         $this->admin = new AccessContext('admin');
     })
     ->afterEach(function (): void {
-        unset($this->vault, $this->pdo);
-        unlink($this->path);
+        if (($this->pdo ?? null) instanceof PDO) {
+            $this->database->cleanup($this->pdo);
+        }
     });

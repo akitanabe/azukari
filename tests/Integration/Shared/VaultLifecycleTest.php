@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Azukari\Core\Authorization\AccessContext;
 use Azukari\Core\VaultException;
 
+beforeEach()->with('databases');
+
 it('authorizes revocation and erasure independently of reads', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
     $operator = new AccessContext('operator');
@@ -18,9 +20,8 @@ it('authorizes revocation and erasure independently of reads', function (): void
 });
 
 it('makes revocation visible to the next read and allows erasing a revoked token', function (): void {
-    $this->pdo->exec('PRAGMA journal_mode = WAL');
     $token = $this->vault->issue($this->admin, sample_address());
-    $otherVault = address_vault(open_vault_database($this->path));
+    $otherVault = address_vault($this->database->connect());
     $otherVault->resolve($this->admin, $token);
 
     $this->vault->revoke($this->admin, $token);
@@ -39,4 +40,33 @@ it('makes revocation visible to the next read and allows erasing a revoked token
         ->toBe(0)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
         ->toBe(0);
+});
+
+it('preserves the first revocation time and erases only the revoked record', function (): void {
+    $otherConnection = $this->database->connect();
+    $otherVault = address_vault($otherConnection);
+    $tokyo = $this->vault->issue($this->admin, sample_address());
+    $osaka = $this->vault->issue($this->admin, array_replace(sample_address(), ['prefecture' => '大阪府']));
+
+    $this->vault->revoke($this->admin, $tokyo);
+    $revokedAt = $this->pdo->query('SELECT revoked_at FROM vault_tokens WHERE revoked_at IS NOT NULL')->fetchColumn();
+    $this->vault->revoke($this->admin, $tokyo);
+
+    expect($revokedAt)
+        ->toBeString()
+        ->and($this->pdo->query('SELECT revoked_at FROM vault_tokens WHERE revoked_at IS NOT NULL')->fetchColumn())
+        ->toBe($revokedAt)
+        ->and(fn() => $otherVault->resolveMany($this->admin, [$osaka, $tokyo]))
+        ->toThrow(VaultException::class);
+
+    $this->vault->erase($this->admin, $tokyo);
+
+    expect(fn() => $otherVault->resolve($this->admin, $tokyo))
+        ->toThrow(VaultException::class)
+        ->and($otherVault->resolve($this->admin, $osaka)->read('prefecture')->value)
+        ->toBe('大阪府')
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
+        ->toBe(1)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
+        ->toBe(1);
 });

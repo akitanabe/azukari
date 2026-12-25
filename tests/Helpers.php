@@ -18,19 +18,11 @@ use Azukari\Core\Vault;
 use Azukari\Core\VaultSearch;
 use Azukari\Example\AddressVault;
 
-function open_vault_database(string $path): PDO
-{
-    $pdo = new PDO('sqlite:' . $path);
-    $pdo->exec('PRAGMA foreign_keys = ON');
-
-    return $pdo;
-}
-
 function address_vault(PDO $pdo, ?VaultStore $store = null): Vault
 {
     $schema = AddressVault::schema();
 
-    return new Vault($store ?? new SqliteVaultStore($pdo, $schema), $schema, address_authorizer(), address_keys());
+    return new Vault($store ?? vault_store($pdo, $schema), $schema, address_authorizer(), address_keys());
 }
 
 function address_authorizer(): VaultAuthorizer
@@ -122,14 +114,14 @@ function indexed_vault(PDO $pdo): Vault
 {
     $schema = indexed_schema();
 
-    return new Vault(indexed_store($pdo, $schema), $schema, address_authorizer(), address_keys());
+    return new Vault(vault_store($pdo, $schema), $schema, address_authorizer(), address_keys());
 }
 
 function indexed_vault_search(PDO $pdo, ?VaultAuthorizer $authorizer = null): VaultSearch
 {
     $schema = indexed_schema();
 
-    return new VaultSearch(indexed_store($pdo, $schema), $schema, $authorizer ?? address_authorizer(), address_keys());
+    return new VaultSearch(vault_store($pdo, $schema), $schema, $authorizer ?? address_authorizer(), address_keys());
 }
 
 function indexed_schema(): Schema
@@ -137,10 +129,10 @@ function indexed_schema(): Schema
     return new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city', 'building']);
 }
 
-function indexed_store(PDO $pdo, Schema $schema): BlindIndexStore
+function vault_store(PDO $pdo, Schema $schema): BlindIndexStore
 {
     return match ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
         'mysql' => new MysqlVaultStore($pdo, $schema),
-        default => new SqliteVaultStore($pdo, $schema),
+        'sqlite' => new SqliteVaultStore($pdo, $schema),
     };
 }

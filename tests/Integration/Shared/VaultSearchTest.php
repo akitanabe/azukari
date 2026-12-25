@@ -13,16 +13,16 @@ use Azukari\Core\VaultSearch;
 use Azukari\Example\AddressVault;
 
 beforeEach(function (): void {
-    $this->pdo->exec(file_get_contents(__DIR__ . '/../../../example/migrations/002_blind_indexes.sql'));
+    $this->database->migrateIndexes($this->pdo);
     $this->indexed = indexed_vault($this->pdo);
     $this->search = indexed_vault_search($this->pdo);
-});
+})->with('databases');
 
 it('matches only the selected field exactly and excludes revoked and erased records', function (): void {
     $a = $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => null]);
     $b = $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => '別館']);
     $this->indexed->issue($this->admin, ['city' => '中央区東', 'building' => '中央区']);
-    $reader = indexed_vault_search(open_vault_database($this->path));
+    $reader = indexed_vault_search($this->database->connect());
     expect($reader->searchExact($this->admin, 'city', '中央区'))
         ->toHaveCount(2)
         ->and($reader->searchExact($this->admin, 'building', ''))
@@ -35,14 +35,6 @@ it('matches only the selected field exactly and excludes revoked and erased reco
         ->toBe([])
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
         ->toBe(3);
-});
-
-it('removes tags even when erasing through an unindexed SQLite connection', function (): void {
-    $token = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
-    $connection = new PDO('sqlite:' . $this->path);
-    $connection->exec('PRAGMA foreign_keys = OFF');
-    address_vault($connection)->erase($this->admin, $token);
-    expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
 });
 
 it('separates tags by field and omits null values', function (): void {
@@ -58,7 +50,7 @@ it('rejects unauthorized or unconfigured searches even without hits', function (
         ->toThrow(VaultException::class)
         ->and(
             fn() => new VaultSearch(
-                indexed_store($this->pdo, $unindexed),
+                vault_store($this->pdo, $unindexed),
                 $unindexed,
                 address_authorizer(),
                 address_keys(),
@@ -84,7 +76,8 @@ it('checks row search and resolve permissions before decrypting and only disclos
     $ids = [];
     foreach (['A', 'B', 'C'] as $building) {
         $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => $building]);
-        $ids[] = $this->pdo->query('SELECT id FROM vault_tokens ORDER BY rowid DESC LIMIT 1')->fetchColumn();
+        $current = $this->pdo->query('SELECT id FROM vault_tokens')->fetchAll(PDO::FETCH_COLUMN);
+        $ids[] = array_values(array_diff($current, $ids))[0];
     }
     $this->pdo
         ->prepare("UPDATE address_vault SET payload = X'00' WHERE vault_id IN (?, ?)")
@@ -125,19 +118,6 @@ it('rejects a false candidate after decrypting its actual value', function (): v
     expect($matches)->toHaveCount(1)->and($matches[0]->read('city')->value)->toBe('東京');
 });
 
-it('rolls back the entire issue if index insertion fails', function (): void {
-    $this->pdo->exec(
-        "CREATE TRIGGER reject_tag BEFORE INSERT ON vault_blind_indexes BEGIN SELECT RAISE(ABORT, 'test'); END",
-    );
-    expect(fn() => $this->indexed->issue($this->admin, [
-        'city' => '東京',
-        'building' => null,
-    ]))->toThrow(VaultException::class);
-    foreach (['vault_tokens', 'address_vault', 'vault_blind_indexes'] as $table) {
-        expect((int) $this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
-    }
-});
-
 it('rejects searches inside a caller transaction', function (): void {
     $this->pdo->beginTransaction();
     try {
@@ -145,4 +125,17 @@ it('rejects searches inside a caller transaction', function (): void {
     } finally {
         $this->pdo->rollBack();
     }
+});
+
+it('finds indexed records across connections and removes their tags on erasure', function (): void {
+    $token = $this->indexed->issue($this->admin, ['city' => '千代田区', 'building' => '本館']);
+    $reader = indexed_vault_search($this->database->connect());
+
+    expect($reader->searchExact($this->admin, 'city', '千代田区')[0]->read('building')->value)->toBe('本館');
+
+    $this->indexed->revoke($this->admin, $token);
+    expect($reader->searchExact($this->admin, 'city', '千代田区'))->toBe([]);
+
+    $this->indexed->erase($this->admin, $token);
+    expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
 });

@@ -7,7 +7,7 @@ use Azukari\Core\VaultException;
 it('rejects a read that would reuse a caller transaction snapshot from before revocation', function (): void {
     $this->pdo->exec('PRAGMA journal_mode = WAL');
     $token = $this->vault->issue($this->admin, sample_address());
-    $reader = open_vault_database($this->path);
+    $reader = $this->database->connect();
     $otherVault = address_vault($reader);
     $reader->beginTransaction();
     $reader->query('SELECT id FROM vault_tokens')->fetchColumn();
@@ -44,13 +44,45 @@ it('rolls back both issuance and erasure when a storage write fails', function (
         ->toBe('千代田区');
 });
 
-it('rejects issuance after the data key reaches its encryption limit across connections', function (): void {
-    $this->pdo->exec("INSERT INTO vault_encryption_usage (key_version, attempts) VALUES ('data-1', 16777215)");
-    $otherVault = address_vault(open_vault_database($this->path));
-    $token = $otherVault->issue($this->admin, sample_address());
+it('resolves a SQLite batch across multiple lookups', function (): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->exec('PRAGMA foreign_keys = ON');
+    $this->database->migrate($pdo);
+    $vault = address_vault($pdo);
+    $tokens = [];
+    for ($position = 0; $position < 501; ++$position) {
+        $tokens[] = $vault->issue($this->admin, array_replace(sample_address(), ['street' => "street {$position}"]));
+    }
 
-    expect(fn() => $this->vault->issue($this->admin, sample_address()))
-        ->toThrow(VaultException::class)
-        ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
-        ->toBe('千代田区');
+    $records = $vault->resolveMany($this->admin, $tokens);
+
+    expect($records)
+        ->toHaveCount(501)
+        ->and($records[499]->read('street')->value)
+        ->toBe('street 499')
+        ->and($records[500]->read('street')->value)
+        ->toBe('street 500');
+});
+
+it('rolls back the entire issue if index insertion fails', function (): void {
+    $this->database->migrateIndexes($this->pdo);
+    $this->pdo->exec(
+        "CREATE TRIGGER reject_tag BEFORE INSERT ON vault_blind_indexes BEGIN SELECT RAISE(ABORT, 'test'); END",
+    );
+    expect(fn() => indexed_vault($this->pdo)->issue($this->admin, [
+        'city' => '東京',
+        'building' => null,
+    ]))->toThrow(VaultException::class);
+    foreach (['vault_tokens', 'address_vault', 'vault_blind_indexes'] as $table) {
+        expect((int) $this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
+    }
+});
+
+it('removes tags even when erasing through an unindexed SQLite connection', function (): void {
+    $this->database->migrateIndexes($this->pdo);
+    $token = indexed_vault($this->pdo)->issue($this->admin, ['city' => '東京', 'building' => null]);
+    $connection = $this->database->connect();
+    $connection->exec('PRAGMA foreign_keys = OFF');
+    address_vault($connection)->erase($this->admin, $token);
+    expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
 });

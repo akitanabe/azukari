@@ -88,7 +88,7 @@ it('rejects serialization of an address bound to the current request', function 
 
 it('rejects new resolutions after token revocation or erasure', function (string $operation): void {
     $token = $this->vault->issue($this->admin, sample_address());
-    $addressVault = address_vault_for(open_vault_database($this->path), $this->admin);
+    $addressVault = address_vault_for($this->database->connect(), $this->admin);
     $address = $addressVault->resolve($token);
 
     $this->vault->{$operation}($this->admin, $token);

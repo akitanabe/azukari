@@ -9,15 +9,16 @@ use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Record;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\ValueState;
-use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\Token;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
 use Azukari\Example\AddressVault;
 
+beforeEach()->with('databases');
+
 it('returns the issued value to an authorized subject across connections', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
-    $otherVault = address_vault(open_vault_database($this->path));
+    $otherVault = address_vault($this->database->connect());
     $result = $otherVault->resolve($this->admin, new Token($token->value));
     expect($result)->toBeInstanceOf(Record::class);
 
@@ -45,16 +46,10 @@ it('issues and resolves records using the configured payload format', function (
         }
     };
     $schema = AddressVault::schema();
-    $writer = new Vault(
-        new SqliteVaultStore($this->pdo, $schema),
-        $schema,
-        address_authorizer(),
-        address_keys(),
-        $cipher,
-    );
+    $writer = new Vault(vault_store($this->pdo, $schema), $schema, address_authorizer(), address_keys(), $cipher);
     $token = $writer->issue($this->admin, sample_address());
     $reader = AddressVault::create(
-        new SqliteVaultStore(open_vault_database($this->path), $schema),
+        vault_store($this->database->connect(), $schema),
         address_authorizer(),
         address_keys(),
         $this->admin,
@@ -68,12 +63,12 @@ it('issues and resolves records using the configured payload format', function (
 });
 
 it('rejects a store configured for a different schema', function (): void {
-    $store = new SqliteVaultStore($this->pdo, new Schema('other', ['city' => false]));
+    $store = vault_store($this->pdo, new Schema('other', ['city' => false]));
 
     expect(fn() => address_vault($this->pdo, store: $store))->toThrow(VaultException::class);
 });
 
-it('leaves no token after rejected issuance', function (string $subject, array $data): void {
+it('leaves no token after rejected issuance', function (string $_database, string $subject, array $data): void {
     expect(fn() => $this->vault->issue(new AccessContext($subject), $data))
         ->toThrow(VaultException::class)
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
@@ -113,8 +108,22 @@ it('rejects resolution by an unauthorized subject', function (): void {
 
 it('fails closed when stored ciphertext fails authentication', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
-    $this->pdo->exec('UPDATE address_vault SET payload = zeroblob(length(payload))');
+    $length = (int) $this->pdo->query('SELECT LENGTH(payload) FROM address_vault')->fetchColumn();
+    $update = $this->pdo->prepare('UPDATE address_vault SET payload = ?');
+    $update->bindValue(1, str_repeat("\0", $length), PDO::PARAM_LOB);
+    $update->execute();
 
     $record = $this->vault->resolve($this->admin, $token);
     expect(fn() => $record->read('city'))->toThrow(VaultException::class);
+});
+
+it('rejects issuance after the data key reaches its encryption limit across connections', function (): void {
+    $this->pdo->exec("INSERT INTO vault_encryption_usage (key_version, attempts) VALUES ('data-1', 16777215)");
+    $otherVault = address_vault($this->database->connect());
+    $token = $otherVault->issue($this->admin, sample_address());
+
+    expect(fn() => $this->vault->issue($this->admin, sample_address()))
+        ->toThrow(VaultException::class)
+        ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
+        ->toBe('千代田区');
 });

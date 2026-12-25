@@ -181,6 +181,6 @@ vendor/bin/mago fmt --check src example tests
 vendor/bin/mago lint src example tests
 ```
 
-Unit は DB を使わずに実行できます。Integration には SQLite と AddressVault の実装例に加え、接続設定がある場合は MySQL のテストも含まれます。
+Unit は DB を使わずに実行できます。Integration では [共通テスト](tests/Integration/Shared/) を SQLite で実行し、接続設定がある場合は MySQL でも実行します。各 DB 固有のテストと SQLite を使った AddressVault の実装例も含みます。
 
-[MySQL 結合テスト](tests/Integration/Mysql/MysqlVaultStoreTest.php) は `VAULT_MYSQL_TEST_DSN` を設定すると実行されます。テスト中にテーブルを作成・削除するため、空のテスト専用 DB を指定し、`VAULT_MYSQL_TEST_USER` と `VAULT_MYSQL_TEST_PASSWORD` を設定してください。
+`VAULT_MYSQL_TEST_DSN` を設定すると、共通テストの MySQL 版と [MySQL 固有のテスト](tests/Integration/Mysql/) が実行されます。テスト中にテーブルを作成・削除するため、空のテスト専用 DB を指定し、`VAULT_MYSQL_TEST_USER` と `VAULT_MYSQL_TEST_PASSWORD` を設定してください。

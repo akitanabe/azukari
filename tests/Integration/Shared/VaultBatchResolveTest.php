@@ -8,11 +8,12 @@ use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Record;
-use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\Token;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
 use Azukari\Example\AddressVault;
+
+beforeEach()->with('databases');
 
 it('resolves tokens in input order with duplicates and per-record disclosures', function (): void {
     $tokyo = $this->vault->issue($this->admin, sample_address());
@@ -36,7 +37,7 @@ it('resolves tokens in input order with duplicates and per-record disclosures', 
     };
     $dataKeyReads = 0;
     $vault = new Vault(
-        new SqliteVaultStore($this->pdo, AddressVault::schema()),
+        vault_store($this->pdo, AddressVault::schema()),
         AddressVault::schema(),
         $authorizer,
         address_keys(static function () use (&$dataKeyReads): void {
@@ -70,21 +71,21 @@ it('rejects a batch when any token is missing, revoked, or unauthorized', functi
         ->toThrow(VaultException::class);
 });
 
-it('resolves a SQLite batch across multiple lookups', function (): void {
-    $pdo = open_vault_database(':memory:');
-    $pdo->exec(file_get_contents(__DIR__ . '/../../../example/migrations/001_address.sql'));
-    $vault = address_vault($pdo);
-    $tokens = [];
-    for ($position = 0; $position < 501; ++$position) {
-        $tokens[] = $vault->issue($this->admin, array_replace(sample_address(), ['street' => "street {$position}"]));
-    }
+it('resolves records across connections with batch order and field permissions', function (): void {
+    $otherConnection = $this->database->connect();
+    $otherVault = address_vault($otherConnection);
+    $tokyo = $this->vault->issue($this->admin, sample_address());
+    $osaka = $this->vault->issue($this->admin, array_replace(sample_address(), ['prefecture' => '大阪府']));
 
-    $records = $vault->resolveMany($this->admin, $tokens);
+    $records = $otherVault->resolveMany($this->admin, [$osaka, $tokyo, $osaka]);
+    $operatorRecord = $otherVault->resolveMany(new AccessContext('operator'), [$tokyo])[0];
 
-    expect($records)
-        ->toHaveCount(501)
-        ->and($records[499]->read('street')->value)
-        ->toBe('street 499')
-        ->and($records[500]->read('street')->value)
-        ->toBe('street 500');
+    expect($otherVault->resolve($this->admin, $tokyo)->read('prefecture')->value)
+        ->toBe('東京都')
+        ->and(array_map(static fn(Record $record): ?string => $record->read('prefecture')->value, $records))
+        ->toBe(['大阪府', '東京都', '大阪府'])
+        ->and($operatorRecord->read('prefecture')->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($operatorRecord->read('postal_code')->disclosure)
+        ->toBe(Disclosure::Masked);
 });
