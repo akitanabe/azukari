@@ -48,7 +48,7 @@ it('rejects malformed or incompatible decrypted records', function (string $plai
     'unknown field' => '{"city":"Tokyo","extra":"value"}',
     'invalid field type' => '{"city":42}',
     'unexpected null' => '{"city":null}',
-]);
+])->group('Azukari.Record.PayloadValidation');
 
 it('hides the cause of a decryption failure from callers', function (): void {
     $this->cipher->method('decrypt')->willThrowException(new RuntimeException('sensitive details'));
