@@ -19,6 +19,7 @@ Use PHP 8.5 or later with Composer, OpenSSL, PDO, and PDO SQLite. The dev contai
 
 - `composer install` installs dependencies and development tools.
 - `vendor/bin/pest` runs the test suite. Select a suite with `--testsuite=Unit` or `--testsuite=Integration`. Run `vendor/bin/pest --testsuite=Integration` with `VAULT_MYSQL_TEST_DSN` unset to run all SQLite tests and skip MySQL.
+- `composer test:mutation` runs the full mutation check with CLI Xdebug and both databases.
 - `vendor/bin/phpstan analyse` checks `src/` and `example/` at the configured maximum level.
 - `vendor/bin/mago fmt --check src example tests` checks formatting. Drop `--check` to apply it.
 - `vendor/bin/mago lint src example tests` runs lint checks.
@@ -32,6 +33,8 @@ Use four spaces, `declare(strict_types=1);`, and filenames that match their Pasc
 Use Pest with behavior-focused `it('...')` descriptions in `*Test.php` files. For behavior changes, start with a failing test, make it pass, then refactor. Cover observable results through public APIs, including authorization and field disclosure when affected.
 
 MySQL tests require PDO MySQL and `VAULT_MYSQL_TEST_DSN`, `VAULT_MYSQL_TEST_USER`, and `VAULT_MYSQL_TEST_PASSWORD`. Use an empty, dedicated database because the tests create and drop tables.
+
+Follow the [mutation testing policy](docs/testing.md). Detect every Must mutation and maintain at least 90% after reviewed May Skip exclusions. Keep Should mutations in the denominator. Treat new survivors as Must until reviewed. Document each exclusion, recheck it when the contract changes, and report both raw and adjusted counts. A skipped test or timeout invalidates the run.
 
 ## Commits and Pull Requests
 

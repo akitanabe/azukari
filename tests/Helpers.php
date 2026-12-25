@@ -8,6 +8,8 @@ use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Cryptography\BlindIndexKeyProvider;
+use Azukari\Core\Cryptography\OpenSslPayloadCipher;
+use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Storage\BlindIndexStore;
@@ -134,5 +136,25 @@ function vault_store(PDO $pdo, Schema $schema): BlindIndexStore
     return match ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
         'mysql' => new MysqlVaultStore($pdo, $schema),
         'sqlite' => new SqliteVaultStore($pdo, $schema),
+    };
+}
+
+function alternate_payload_cipher(): PayloadCipher
+{
+    return new class implements PayloadCipher {
+        public function formatVersion(): int
+        {
+            return 2;
+        }
+
+        public function encrypt(string $plaintext, string $key, string $aad): string
+        {
+            return new OpenSslPayloadCipher()->encrypt($plaintext, $key, 'test-format:' . $aad);
+        }
+
+        public function decrypt(string $payload, string $key, string $aad): string
+        {
+            return new OpenSslPayloadCipher()->decrypt($payload, $key, 'test-format:' . $aad);
+        }
     };
 }

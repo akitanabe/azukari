@@ -3,8 +3,6 @@
 declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
-use Azukari\Core\Cryptography\OpenSslPayloadCipher;
-use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Record;
 use Azukari\Core\Record\Schema;
@@ -18,6 +16,7 @@ beforeEach()->with('databases');
 
 it('returns the issued value to an authorized subject across connections', function (): void {
     $token = $this->vault->issue($this->admin, sample_address());
+    expect($this->pdo->query('SELECT id FROM vault_tokens')->fetchColumn())->toMatch('/^[0-9a-f]{32}$/');
     $otherVault = address_vault($this->database->connect());
     $result = $otherVault->resolve($this->admin, new Token($token->value));
     expect($result)->toBeInstanceOf(Record::class);
@@ -29,22 +28,7 @@ it('returns the issued value to an authorized subject across connections', funct
 });
 
 it('issues and resolves records using the configured payload format', function (): void {
-    $cipher = new class implements PayloadCipher {
-        public function formatVersion(): int
-        {
-            return 2;
-        }
-
-        public function encrypt(string $plaintext, string $key, string $aad): string
-        {
-            return new OpenSslPayloadCipher()->encrypt($plaintext, $key, 'test-format:' . $aad);
-        }
-
-        public function decrypt(string $payload, string $key, string $aad): string
-        {
-            return new OpenSslPayloadCipher()->decrypt($payload, $key, 'test-format:' . $aad);
-        }
-    };
+    $cipher = alternate_payload_cipher();
     $schema = AddressVault::schema();
     $writer = new Vault(vault_store($this->pdo, $schema), $schema, address_authorizer(), address_keys(), $cipher);
     $token = $writer->issue($this->admin, sample_address());
@@ -126,7 +110,7 @@ it('rejects issuance after the data key reaches its encryption limit across conn
         ->toThrow(VaultException::class)
         ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
-});
+})->group('encryption-limit');
 
 it('rejects a store connection that would silently ignore SQL failures', function (): void {
     $connection = $this->database->connect();

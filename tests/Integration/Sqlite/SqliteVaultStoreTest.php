@@ -86,3 +86,24 @@ it('removes tags even when erasing through an unindexed SQLite connection', func
     address_vault($connection)->erase($this->admin, $token);
     expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
 });
+
+it('rejects an invalid column type even when every other stored value is valid', function (string $column): void {
+    // Untyped SQLite columns simulate a schema that does not enforce the expected storage types.
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->exec('CREATE TABLE vault_tokens (id, revoked_at, token_hash, token_key_version, schema_name)');
+    $pdo->exec('CREATE TABLE address_vault (vault_id, payload, key_version, format_version)');
+    $pdo->exec("INSERT INTO vault_tokens VALUES ('a', NULL, 'hash', 'token-1', 'address')");
+    $pdo->exec("INSERT INTO address_vault VALUES ('a', 'encrypted', 'data-1', 1)");
+    $store = vault_store($pdo, indexed_schema());
+    expect($store->findRecord('hash', 'token-1')['id'])->toBe('a');
+
+    $pdo->exec(match ($column) {
+        'id' => 'UPDATE vault_tokens SET id = 42; UPDATE address_vault SET vault_id = 42',
+        'revoked_at' => 'UPDATE vault_tokens SET revoked_at = 42',
+        'payload' => 'UPDATE address_vault SET payload = 42',
+        'key_version' => 'UPDATE address_vault SET key_version = 42',
+        'format_version' => "UPDATE address_vault SET format_version = '1'",
+    });
+
+    expect(fn() => $store->findRecord('hash', 'token-1'))->toThrow(VaultException::class);
+})->with(['id', 'revoked_at', 'payload', 'key_version', 'format_version']);

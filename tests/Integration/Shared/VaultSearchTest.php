@@ -9,6 +9,7 @@ use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Record;
+use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
 use Azukari\Core\VaultSearch;
 use Azukari\Example\AddressVault;
@@ -75,11 +76,15 @@ it('requires explicit full search permission even for a masked field', function 
 
 it('checks row search and resolve permissions before decrypting and only discloses allowed fields', function (): void {
     $ids = [];
-    foreach (['A', 'B', 'C'] as $building) {
+    $buildings = ['A', 'B', 'C'];
+    foreach ($buildings as $building) {
         $this->indexed->issue($this->admin, ['city' => '中央区', 'building' => $building]);
         $current = $this->pdo->query('SELECT id FROM vault_tokens')->fetchAll(PDO::FETCH_COLUMN);
         $ids[] = array_values(array_diff($current, $ids))[0];
     }
+    // Both denied candidates must precede the allowed one, regardless of random ID assignment.
+    $buildingById = array_combine($ids, $buildings);
+    sort($ids, SORT_STRING);
     $this->pdo
         ->prepare("UPDATE address_vault SET payload = X'00' WHERE vault_id IN (?, ?)")
         ->execute([$ids[0], $ids[1]]);
@@ -107,7 +112,7 @@ it('checks row search and resolve permissions before decrypting and only disclos
         ->and($matches[0]->read('city')->disclosure)
         ->toBe(Disclosure::Denied)
         ->and($matches[0]->read('building')->value)
-        ->toBe('C');
+        ->toBe($buildingById[$ids[2]]);
 });
 
 it('rejects a false candidate after decrypting its actual value', function (): void {
@@ -207,4 +212,18 @@ it('returns matches in ascending internal ID order across connections', function
     $reader = indexed_vault_search($this->database->connect());
     $matches = $reader->searchExact($this->admin, 'city', '東京');
     expect(array_map(static fn(Record $record): string => $record->read('building')->value, $matches))->toBe($expected);
+});
+
+it('searches and discloses records using the payload format configured on the writer', function (): void {
+    $schema = indexed_schema();
+    $store = vault_store($this->pdo, $schema);
+    $cipher = alternate_payload_cipher();
+    $writer = new Vault($store, $schema, address_authorizer(), address_keys(), $cipher);
+    $writer->issue($this->admin, ['city' => '東京', 'building' => null]);
+    $reader = new VaultSearch($store, $schema, address_authorizer(), address_keys(), $cipher);
+
+    expect($reader->searchExact($this->admin, 'city', '東京')[0]->read('city')->value)
+        ->toBe('東京')
+        ->and(fn() => $this->search->searchExact($this->admin, 'city', '東京'))
+        ->toThrow(VaultException::class);
 });

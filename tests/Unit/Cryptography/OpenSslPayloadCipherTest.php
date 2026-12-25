@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\VaultRecordReader;
 use Azukari\Core\VaultException;
 
 it('round-trips binary payloads only with the original key and associated data', function (): void {
@@ -38,3 +40,28 @@ it('rejects incomplete payloads', function (string $payload): void {
     'truncated header' => str_repeat('x', times: 27),
     'header only' => str_repeat('x', times: 28),
 ]);
+
+it('reads a stored version one payload with its original record context', function (): void {
+    $reader = new VaultRecordReader(
+        new Schema('address', ['city' => false]),
+        address_keys(),
+        new OpenSslPayloadCipher(),
+    );
+    // Captured once with the version 1 writer. Regenerating it in the test would hide format changes.
+    $record = [
+        'id' => str_repeat('a', times: 32),
+        'payload' => base64_decode('RbBSWVb2yzBKsLShla3fezRzK8jTJUDltteW+rGC4JWyZ/JPYLejoIIITyI=', strict: true),
+        'key_version' => 'data-1',
+        'format_version' => 1,
+    ];
+
+    expect($reader->decrypt($record))->toBe(['city' => 'Tokyo']);
+})->group('payload-compatibility');
+
+it('rejects an authenticated header without a payload body', function (): void {
+    $cipher = new OpenSslPayloadCipher();
+    $key = str_repeat('k', times: 32);
+    $header = $cipher->encrypt('', $key, 'record');
+
+    expect(fn() => $cipher->decrypt($header, $key, 'record'))->toThrow(VaultException::class);
+});

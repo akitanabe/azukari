@@ -20,6 +20,13 @@
             "Azukari\\Example\\": "example/"
         }
     },
+    "scripts": {
+        "test:mutation": [
+            "Composer\\Config::disableProcessTimeout",
+            "@putenv XDEBUG_MODE=coverage",
+            "@php vendor/bin/pest --mutate --everything --no-cache --fail-on-skipped --bootstrap=tests/Support/MutationCheck.php"
+        ]
+    },
     "config": {
         "allow-plugins": {
             "pestphp/pest-plugin": true

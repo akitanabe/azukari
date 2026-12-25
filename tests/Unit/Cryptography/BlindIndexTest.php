@@ -11,7 +11,7 @@ it('indexes empty strings but skips null and unconfigured fields', function (): 
     $schema = new Schema(
         'address',
         ['city' => false, 'building' => true, 'street' => false],
-        blindIndexes: ['city', 'building'],
+        blindIndexes: ['building', 'city'],
     );
 
     expect(BlindIndex::tags($key, $schema, [

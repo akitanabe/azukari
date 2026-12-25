@@ -57,6 +57,8 @@ it('hides the cause of a decryption failure from callers', function (): void {
         $this->record->read('city');
         $this->fail('Expected the read to fail.');
     } catch (VaultException $error) {
-        expect($error->getMessage())->not->toContain('sensitive details')->and($error->getPrevious())->toBeNull();
+        expect($error->getMessage())
+            ->not->toBeEmpty()->and($error->getMessage())
+            ->not->toContain('sensitive details')->and($error->getPrevious())->toBeNull();
     }
 });
