@@ -1,3 +1,5 @@
+import Azukari.Authorization.Disclosure
+
 /-!
 # Azukari.Authorization.CanSearch
 
@@ -5,12 +7,6 @@
 -/
 
 namespace Azukari.Authorization
-
-inductive Disclosure where
-  | full
-  | masked
-  | denied
-  deriving DecidableEq
 
 /-- Only the requested field's Search permission matters. -/
 def SearchPermitted (allowed : Bool) (field : Option Disclosure) : Prop :=
