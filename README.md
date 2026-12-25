@@ -90,6 +90,8 @@ Declare at least one field. Field names must be valid UTF-8 strings, must not st
 
 Each field holds a string. Set its flag to `true` to also accept `null`. The schema defines how to mask a field. The policy above determines who receives that mask.
 
+Schema construction copies nullability, mask and index entries by value, including PHP references. Keep mask closures deterministic. Mutable state captured by a closure remains under application control.
+
 ```php
 $schema = new Schema(
     'contract',

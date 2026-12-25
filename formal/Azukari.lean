@@ -8,6 +8,7 @@ import Azukari.Record.EffectiveDisclosure
 import Azukari.Record.FieldValidation
 import Azukari.Record.Normalize
 import Azukari.Record.ReaderLifecycle
+import Azukari.Record.SchemaSnapshot
 import Azukari.Record.SchemaValidity
 import Azukari.Search.CandidateEligibility
 import Azukari.Search.DecryptionOrder

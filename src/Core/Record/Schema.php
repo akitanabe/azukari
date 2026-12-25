@@ -10,6 +10,15 @@ use SensitiveParameter;
 
 final readonly class Schema
 {
+    /** @var non-empty-array<string, bool> */
+    private array $nullable;
+
+    /** @var array<string, Closure(string): string> */
+    private array $masks;
+
+    /** @var list<string> */
+    public array $blindIndexes;
+
     /**
      * @param non-empty-array<string, bool> $nullable Fields of this schema and whether each may be null.
      * @param array<string, Closure(string): string> $masks Trusted transformations configured by the application.
@@ -17,11 +26,15 @@ final readonly class Schema
      */
     public function __construct(
         public string $name,
-        private array $nullable,
-        private array $masks = [],
-        public array $blindIndexes = [],
+        array $nullable,
+        array $masks = [],
+        array $blindIndexes = [],
     ) {
-        SchemaValidator::validate($name, $this->fields(), $blindIndexes);
+        // Copy each entry by value. A mask still owns any state captured by its closure.
+        $this->nullable = array_map(static fn($flag) => $flag, $nullable);
+        $this->masks = array_map(static fn($mask) => $mask, $masks);
+        $this->blindIndexes = array_map(static fn($field) => $field, $blindIndexes);
+        SchemaValidator::validate($name, $this->fields(), $this->blindIndexes);
     }
 
     /** @return list<string> */
