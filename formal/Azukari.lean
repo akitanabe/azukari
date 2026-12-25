@@ -15,6 +15,7 @@ import Azukari.Search.IndexSelection
 import Azukari.Search.MatchesExact
 import Azukari.Search.SearchEligibility
 import Azukari.Search.SearchExact
+import Azukari.Search.SearchFailure
 import Azukari.Search.SearchLifecycle
 import Azukari.Storage.EncryptionUsage
 import Azukari.Storage.StorageConsistency

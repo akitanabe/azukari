@@ -129,7 +129,7 @@ it('rejects unauthorized or unconfigured searches even without hits', function (
         ->toThrow(VaultException::class)
         ->and(fn() => $this->search->searchExact($this->admin, 'unknown', 'x'))
         ->toThrow(VaultException::class);
-})->group('Azukari.Search.SearchEligibility');
+})->group('Azukari.Search.SearchEligibility', 'Azukari.Search.SearchFailure');
 
 it('requires explicit full search permission even for a masked field', function (): void {
     $policy = new class implements VaultAuthorizer {
@@ -233,7 +233,7 @@ it('checks row search and resolve permissions before decrypting and only disclos
         $actual[] = $match->read('building')->value;
     }
     expect($actual)->toBe($visible);
-})->group('Azukari.Search.SearchExact');
+})->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchFailure');
 
 it('reads a candidate data key only for active rows allowed by both operations', function (
     string $_database,
@@ -430,7 +430,58 @@ it('rejects searches inside a caller transaction', function (): void {
         ->toBe(1)
         ->and($this->search->searchExact($this->admin, 'city', '東京'))
         ->toHaveCount(1);
-})->group('Azukari.Storage.TransactionBoundary');
+})->group('Azukari.Search.SearchFailure', 'Azukari.Storage.TransactionBoundary');
+
+it('rejects invalid UTF-8 queries even with no hits and accepts empty and multibyte queries', function (): void {
+    foreach (["\xFF", "\xE3\x81"] as $invalid) {
+        expect(fn() => $this->search->searchExact($this->admin, 'city', $invalid))->toThrow(VaultException::class);
+    }
+    foreach (['', '東京'] as $value) {
+        $this->indexed->issue($this->admin, ['city' => $value, 'building' => null]);
+        $matches = $this->search->searchExact($this->admin, 'city', $value);
+        expect($matches)->toHaveCount(1)->and($matches[0]->read('city')->value)->toBe($value);
+    }
+})->group('Azukari.Search.SearchFailure');
+
+it('fails the entire search when a later authorized match cannot be disclosed', function (
+    string $_database,
+    string $failure,
+    int $expectedMaskCalls,
+): void {
+    foreach (['A', 'B'] as $building) {
+        $this->indexed->issue($this->admin, ['city' => '東京', 'building' => $building]);
+    }
+    if ($failure === 'payload') {
+        // Candidates are visited in ascending record ID order.
+        $this->pdo->exec(
+            "UPDATE address_vault SET payload = X'00' WHERE vault_id = (SELECT MAX(id) FROM vault_tokens)",
+        );
+    }
+
+    $calls = 0;
+    $mask = static function (string $value) use (&$calls, $failure): string {
+        ++$calls;
+        if ($failure === 'mask' && $calls === 2) {
+            throw new RuntimeException('Mask failed');
+        }
+        return '***';
+    };
+    $schema = new Schema('address', ['city' => false, 'building' => true], ['building' => $mask], ['city', 'building']);
+    $policy = new class implements VaultAuthorizer {
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return new AccessDecision(true, ['city' => Disclosure::Full, 'building' => Disclosure::Masked]);
+        }
+    };
+    $search = new VaultSearch(vault_store($this->pdo, $schema), $schema, $policy, address_keys());
+    expect(fn() => $search->searchExact($this->admin, 'city', '東京'))
+        ->toThrow(VaultException::class)
+        ->and($calls)
+        ->toBe($expectedMaskCalls);
+})->with([
+    'corrupt payload' => ['payload', 1],
+    'throwing mask' => ['mask', 2],
+])->group('Azukari.Search.SearchFailure');
 
 it('finds indexed records across connections and removes their tags on erasure', function (): void {
     $token = $this->indexed->issue($this->admin, ['city' => '千代田区', 'building' => '本館']);
@@ -495,7 +546,7 @@ it('fails the entire search when an authorized matching payload cannot be authen
         ->toThrow(VaultException::class)
         ->and($reader->searchExact($this->admin, 'building', '別館')[0]->read('city')->value)
         ->toBe('東京');
-});
+})->group('Azukari.Search.SearchFailure');
 
 it('returns matches in ascending internal ID order across connections', function (): void {
     $keys = address_keys();
@@ -525,4 +576,4 @@ it('searches and discloses records using the payload format configured on the wr
         ->toBe('東京')
         ->and(fn() => $this->search->searchExact($this->admin, 'city', '東京'))
         ->toThrow(VaultException::class);
-});
+})->group('Azukari.Search.SearchFailure');

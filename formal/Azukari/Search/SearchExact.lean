@@ -7,9 +7,10 @@ namespace Azukari.Search
 
 open Azukari.Authorization Azukari.Record
 
-/-- VaultSearch::find with a configured schema and a single requested field.
-    Assume the store supplies candidates in ID order. Policy calls, decryption,
-    validation and masking succeed when needed. No index completeness assumption. -/
+/-- Selection and projection in VaultSearch::find for a configured schema.
+    Assume tag generation (including UTF-8 encoding), ordered candidate retrieval,
+    policy calls, decryption, validation and masking succeed when needed.
+    SearchFailure models exceptions. No index completeness assumption. -/
 structure Query where
   fields : List String
   indexes : List String

@@ -73,6 +73,20 @@ theorem inspect_refines_selection (q : Query) (r : Candidate) :
   repeat' split
   all_goals simp_all [enter]
 
+/-- A skipped call cannot turn a rejection or non-match into an exception. -/
+def CallsSucceed (q : Query) (r : Candidate) (c : Calls) : Prop :=
+  (r.revoked = false → c.searchOK = true) ∧
+  (r.revoked = false → SearchPermitted r.searchAllowed r.permission → c.resolveOK = true) ∧
+  (Eligible r.revoked (SearchPermitted r.searchAllowed r.permission) r.resolveAllowed →
+    c.decryptOK = true) ∧
+  (Qualifies q r → c.discloseOK = true)
+
+theorem visit_result_iff (q : Query) (r : Candidate) (c : Calls) (keep : Bool) :
+    (inspect q r c).2 = some keep ↔ CallsSucceed q r c ∧ selectCandidate q r = keep := by
+  simp only [CallsSucceed, Qualifies, Eligible, ← can_search_iff, ← matches_exact_iff, inspect]
+  repeat' split
+  all_goals simp_all [enter, selectCandidate, canDecryptCandidate]
+
 private def query : Query := ⟨["f"], ["f"], fun _ => none, "f", [], true, some .full⟩
 private def row : Candidate := ⟨false, true, some .full, true, fun _ => none, fun _ => .bytes []⟩
 
