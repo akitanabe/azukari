@@ -284,6 +284,41 @@ theorem reachable (ops : List Write) (valid : Compatible q empty ops) :
     Invariant q (ops.foldl applyWrite empty) :=
   preserve q empty ops (by constructor <;> simp [empty, Records.rows]) valid
 
+/-- Uniqueness and index coverage alone would allow silently dropping a
+    bystander. Even a failed issue colliding with its hash must preserve both
+    the joined record and the key version and format used for a later read. -/
+theorem untouched (ops : List Write) (hash : String) (row : IndexedQuery.Row)
+    (found : s.db.table hash = some row)
+    (fresh : ∀ a, .insert a ∈ ops → a.id ≠ row.id)
+    (other : ∀ m, .modify m ∈ ops → m.ctx.digest m.token ≠ hash) :
+    let after := ops.foldl applyWrite s
+    after.db.table hash = some row ∧ after.db.versions row.id = s.db.versions row.id := by
+  induction ops generalizing s with
+  | nil => exact ⟨found, rfl⟩
+  | cons op rest ih =>
+    have step : (applyWrite s op).db.table hash = some row ∧
+        (applyWrite s op).db.versions row.id = s.db.versions row.id := by
+      cases op with
+      | insert a =>
+        exact existing_record s.db { a with write.usage := s.usage } hash row found
+          (fresh a List.mem_cons_self).symm
+      | modify m =>
+        have distinct := (other m List.mem_cons_self).symm
+        change (change s m).db.table hash = some row ∧
+          (change s m).db.versions row.id = s.db.versions row.id
+        rw [lookup_agrees, (mutation_boundary ..).2 rfl]
+        unfold mutateToken change
+        dsimp only
+        cases fetch m.ctx s.db.table (m.ctx.digest m.token) with
+        | none => exact ⟨found, rfl⟩
+        | some r =>
+          dsimp only
+          split <;> simp [afterMutation, distinct, found]
+    obtain ⟨kept, version⟩ := ih _ step.1
+      (fun a mem => fresh a (List.mem_cons_of_mem _ mem))
+      (fun m mem => other m (List.mem_cons_of_mem _ mem))
+    exact ⟨kept, version.trans step.2⟩
+
 private def attempt (id : String) : Attempt :=
   let w : IndexWrite String :=
     ⟨⟨false, fun _ _ => true, ["city"], by decide, fun _ => false,
