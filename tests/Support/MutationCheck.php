@@ -31,7 +31,6 @@ Facade::instance()->registerSubscriber(new class implements FinishMutationSuiteS
     // Pest IDs include the checkout path. Pin the relative path, operator and actual diff instead.
     // Each entry requires a rationale in docs/testing.md.
     private const array MAY_SKIP = [
-        'Storage/MysqlVaultStore.php:RemoveBooleanCast:a8dcf1c6d6c61c6a',
         'Storage/PdoRecordLookup.php:DecrementInteger:e5f973b7799692c6',
         'Storage/PdoRecordLookup.php:IncrementInteger:b1ee9bef5e789380',
         'Storage/PdoRecordLookup.php:DecrementInteger:ea07bfd103f03b81',

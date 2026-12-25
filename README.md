@@ -166,7 +166,7 @@ The PDO stores use a payload table named `<schema>_vault` for each schema. Migra
 | SQLite | [001_address.sql](example/migrations/001_address.sql) | [002_blind_indexes.sql](example/migrations/002_blind_indexes.sql) |
 | MySQL (`pdo_mysql`) | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) |
 
-- Use a dedicated PDO connection in exception mode. Azukari manages its own transactions. MySQL requires autocommit and strict SQL mode.
+- Use a dedicated PDO connection in exception mode. Keep `PDO::ATTR_STRINGIFY_FETCHES` off, use `PDO::NULL_NATURAL` for `PDO::ATTR_ORACLE_NULLS`, and keep column names natural or lowercase. Azukari checks these settings at store construction and on entry to vault operations. Azukari manages its own transactions. MySQL requires autocommit and strict SQL mode.
 - Build `AccessContext` from trusted authentication. Your application supplies the authorization policy, schema and keys. TypedVault delegates authorization to `Vault` and `VaultSearch`.
 - The default [payload cipher](src/Core/Cryptography/OpenSslPayloadCipher.php) uses AES-256-GCM. Keep distinct, persistent 32-byte token and data keys outside the vault database. The demo generates fresh keys on every run. See the [key provider contract](src/Core/Cryptography/VaultKeyProvider.php) for versioning and database restore requirements.
 

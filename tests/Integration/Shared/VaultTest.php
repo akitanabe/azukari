@@ -144,4 +144,4 @@ it('rejects a store connection that would silently ignore SQL failures', functio
     $connection->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);
 
     expect(fn() => address_vault($connection))->toThrow(VaultException::class);
-});
+})->group('Azukari.Storage.ConnectionValidity');

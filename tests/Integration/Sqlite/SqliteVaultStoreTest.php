@@ -4,7 +4,19 @@ declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
 use Azukari\Core\Record\Record;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Storage\MysqlVaultStore;
+use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\VaultException;
+use Azukari\Example\AddressVault;
+
+it('checks the PDO driver and keeps the MySQL name limit specific to MySQL', function (): void {
+    $schema = new Schema(str_repeat('a', times: 59), ['city' => false]);
+    expect(fn() => new MysqlVaultStore($this->pdo, AddressVault::schema()))
+        ->toThrow(VaultException::class)
+        ->and(new SqliteVaultStore($this->pdo, $schema)->schemaName())
+        ->toBe($schema->name);
+})->group('Azukari.Storage.ConnectionValidity');
 
 it('rejects a read that would reuse a caller transaction snapshot from before revocation', function (): void {
     $this->pdo->exec('PRAGMA journal_mode = WAL');

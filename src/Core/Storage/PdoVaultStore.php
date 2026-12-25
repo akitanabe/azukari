@@ -24,16 +24,28 @@ abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStor
     protected function __construct(
         protected PDO $pdo,
         private Schema $schema,
-        string $driver,
+        private string $driver,
     ) {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== $driver) {
+            throw new VaultException();
+        }
+        $this->requireCompatibleSettings();
+
+        $this->payloadTable = $schema->name . '_vault';
+    }
+
+    /** Preserve the column names, integer format version and nullable revocation timestamp. */
+    private function requireCompatibleSettings(): void
+    {
         if (
-            $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== $driver
-            || $pdo->getAttribute(PDO::ATTR_ERRMODE) !== PDO::ERRMODE_EXCEPTION
+            $this->pdo->getAttribute(PDO::ATTR_ERRMODE) !== PDO::ERRMODE_EXCEPTION
+            || $this->pdo->getAttribute(PDO::ATTR_STRINGIFY_FETCHES)
+            || $this->pdo->getAttribute(PDO::ATTR_CASE) === PDO::CASE_UPPER
+            || $this->pdo->getAttribute(PDO::ATTR_ORACLE_NULLS) !== PDO::NULL_NATURAL
+            || $this->driver === 'mysql' && !$this->pdo->getAttribute(PDO::ATTR_AUTOCOMMIT)
         ) {
             throw new VaultException();
         }
-
-        $this->payloadTable = $schema->name . '_vault';
     }
 
     public function schemaName(): string
@@ -43,6 +55,7 @@ abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStor
 
     public function requireOutsideTransaction(): void
     {
+        $this->requireCompatibleSettings();
         if ($this->pdo->inTransaction()) {
             throw new VaultException();
         }

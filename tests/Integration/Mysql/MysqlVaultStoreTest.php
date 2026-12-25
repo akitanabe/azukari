@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\VaultException;
 
 it('rolls back issuance and retains the encryption attempt when the payload write fails', function (): void {
@@ -37,7 +38,17 @@ it('rejects a connection with autocommit disabled', function (): void {
     $connection = $this->database->connect([PDO::ATTR_AUTOCOMMIT => false]);
 
     expect(fn() => address_vault($connection))->toThrow(VaultException::class);
-});
+})->group('Azukari.Storage.ConnectionValidity');
+
+it('rechecks MySQL autocommit before issuing a record', function (): void {
+    $connection = $this->database->connect();
+    $vault = address_vault($connection);
+    $connection->setAttribute(PDO::ATTR_AUTOCOMMIT, false);
+    expect(fn() => $vault->issue($this->admin, sample_address()))
+        ->toThrow(VaultException::class)
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_encryption_usage')->fetchColumn())
+        ->toBe(0);
+})->group('Azukari.Storage.ConnectionValidity');
 
 it('reserves space for the payload table suffix in MySQL identifiers', function (): void {
     $name = str_repeat('a', times: 58);
@@ -47,5 +58,7 @@ it('reserves space for the payload table suffix in MySQL identifiers', function 
     expect(vault_store($this->pdo, $schema)->schemaName())
         ->toBe($name)
         ->and(fn() => vault_store($this->pdo, $tooLong))
+        ->toThrow(VaultException::class)
+        ->and(fn() => new SqliteVaultStore($this->pdo, $schema))
         ->toThrow(VaultException::class);
-});
+})->group('Azukari.Storage.ConnectionValidity');

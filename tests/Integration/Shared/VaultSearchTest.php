@@ -494,7 +494,7 @@ it('finds indexed records across connections and removes their tags on erasure',
 
     $this->indexed->erase($this->admin, $token);
     expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
-})->group('Azukari.Search.SearchLifecycle');
+})->group('Azukari.Search.SearchLifecycle', 'Azukari.Storage.ConnectionValidity');
 
 it('distinguishes an empty indexed value from null and zero across connections', function (): void {
     foreach (['empty' => '', 'missing' => null, 'zero' => '0'] as $city => $building) {

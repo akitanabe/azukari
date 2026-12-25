@@ -17,7 +17,7 @@ final readonly class MysqlVaultStore extends PdoVaultStore
     public function __construct(PDO $pdo, Schema $schema)
     {
         parent::__construct($pdo, $schema, 'mysql');
-        if (!(bool) $pdo->getAttribute(PDO::ATTR_AUTOCOMMIT) || strlen($schema->name) > 58) {
+        if (strlen($schema->name) > 58) {
             throw new VaultException();
         }
     }
