@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+use Azukari\Core\Record\Disclosure;
+use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\ValueState;
+use Azukari\Core\VaultException;
+
+it('accepts distinct indexes on declared fields in any order', function (string $name, array $indexes): void {
+    $schema = new Schema($name, ['city' => false, 'building' => true], blindIndexes: $indexes);
+
+    expect($schema->blindIndexes)->toBe($indexes);
+})->with([
+    'no index' => ['a', []],
+    'subset' => ['address', ['building']],
+    'reverse order' => ['a_z09', ['building', 'city']],
+])->group('Azukari.Record.SchemaValidity');
+
+it('rejects invalid schema names and unknown or repeated indexes', function (string $name, array $indexes): void {
+    expect(fn() => new Schema($name, ['city' => false, 'building' => true], blindIndexes: $indexes))
+        ->toThrow(VaultException::class);
+})->with([
+    'empty name' => ['', []],
+    'leading digit' => ['1a', []],
+    'leading underscore' => ['_a', []],
+    'uppercase' => ['aB', []],
+    'punctuation' => ['a-b', []],
+    'non-ASCII' => ['a市', []],
+    'trailing newline' => ["a\n", []],
+    'unknown' => ['address', ['city', 'street']],
+    'repeated' => ['address', ['city', 'city']],
+])->group('Azukari.Record.SchemaValidity');
+
+it('preserves strings and permitted nulls on issue and disclosure', function (array $nullable, ?string $value): void {
+    $schema = new Schema('address', $nullable);
+    $input = ['building' => $value];
+
+    expect($schema->normalize($input))
+        ->toBe($input)
+        ->and($schema->disclose($input, ['building' => Disclosure::Full])['building']->value)
+        ->toBe($value);
+})->with([
+    'required empty string' => [['building' => false], ''],
+    'nullable string' => [['building' => true], '0'],
+    'nullable null' => [['building' => true], null],
+])->group('Azukari.Record.FieldValidation');
+
+it('rejects invalid values even if the field is hidden', function (array $nullable, mixed $value): void {
+    $schema = new Schema('address', $nullable);
+    $input = ['building' => $value];
+
+    expect(fn() => $schema->normalize($input))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $schema->disclose($input, []))
+        ->toThrow(VaultException::class);
+})->with([
+    'required null' => [['building' => false], null],
+    'required integer' => [['building' => false], 0],
+    'nullable integer' => [['building' => true], 0],
+    'nullable boolean' => [['building' => true], false],
+    'nullable array' => [['building' => true], []],
+])->group('Azukari.Record.FieldValidation');
+
+it('normalizes every field in schema order', function (): void {
+    $schema = new Schema('address', ['city' => false, 'building' => true]);
+
+    expect($schema->normalize(['building' => null, 'city' => '東京']))->toBe(['city' => '東京', 'building' => null]);
+})->group('Azukari.Record.Normalize');
+
+it('rejects incomplete, unrelated or non-array issuance input', function (mixed $input): void {
+    $schema = new Schema('address', ['city' => false, 'building' => true]);
+
+    expect(fn() => $schema->normalize($input))->toThrow(VaultException::class);
+})->with([
+    'non-array' => ['東京'],
+    'empty' => [[]],
+    'missing nullable' => [['city' => '東京']],
+    'unknown instead of nullable' => [['city' => '東京', 'street' => '']],
+    'extra field' => [['city' => '東京', 'building' => null, 'street' => '']],
+])->group('Azukari.Record.Normalize');
+
+it('rejects unknown stored fields before disclosure', function (): void {
+    $schema = new Schema('address', ['city' => false]);
+
+    expect(fn() => $schema->disclose(['city' => '東京', 'building' => null], []))->toThrow(VaultException::class);
+})->group('Azukari.Record.Normalize');
+
+it('projects the entire current schema in order without revealing denied fields', function (array $hidden): void {
+    $schema = new Schema(
+        'address',
+        ['city' => false, 'street' => true, 'building' => true, 'postal_code' => false],
+        ['postal_code' => static fn(string $value): string => substr($value, offset: 0, length: 3) . '-****'],
+    );
+    $permissions = [
+        'city' => Disclosure::Full,
+        'building' => Disclosure::Full,
+        'postal_code' => Disclosure::Masked,
+        'extra' => Disclosure::Full,
+    ];
+    $out = $schema->disclose($hidden + ['postal_code' => '100-0001', 'city' => '東京'], $permissions);
+
+    expect(array_keys($out))
+        ->toBe(['city', 'street', 'building', 'postal_code'])
+        ->and($out['city']->value)
+        ->toBe('東京')
+        ->and($out['street']->disclosure)
+        ->toBe(Disclosure::Denied)
+        ->and($out['street']->state)
+        ->toBe(ValueState::Unavailable)
+        ->and($out['street']->value)
+        ->toBeNull()
+        ->and($out['building']->state)
+        ->toBe(ValueState::Missing)
+        ->and($out['postal_code']->value)
+        ->toBe('100-****');
+})->with([
+    'hidden missing' => [[]],
+    'hidden null' => [['street' => null]],
+    'hidden value' => [['street' => '大手町']],
+])->group('Azukari.Record.DiscloseRecord');
