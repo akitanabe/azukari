@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Azukari\Core\Authorization\AccessContext;
 use Azukari\Core\VaultException;
 
 it('rejects a read that would reuse a caller transaction snapshot from before revocation', function (): void {
@@ -144,4 +145,78 @@ it('keeps indexed writes atomic while retaining charges for failed attempts', fu
     $this->pdo->exec('DROP TRIGGER reject_token_delete');
     $vault->erase($this->admin, $token);
     expect($snapshot())->toBe([0, 0, 0, 2]);
-})->group('Azukari.Storage.StorageConsistency', 'Azukari.Storage.EncryptionUsage');
+})->group('Azukari.Storage.StorageConsistency', 'Azukari.Storage.EncryptionUsage', 'Azukari.Vault.MutationConsistency');
+
+it('preserves the record and its indexes across rejected or rolled back mutations', function (): void {
+    $this->database->migrateIndexes($this->pdo);
+    $writer = indexed_vault($this->pdo);
+    $token = $writer->issue($this->admin, ['city' => '東京', 'building' => '本館']);
+    $observer = $this->database->connect();
+    $reader = indexed_vault($observer);
+    $search = indexed_vault_search($observer);
+    $operator = new AccessContext('operator');
+    $snapshot = static fn(): array => $observer
+        ->query('SELECT t.revoked_at, p.payload, i.tag FROM vault_tokens t
+                 JOIN address_vault p ON p.vault_id = t.id
+                 JOIN vault_blind_indexes i ON i.vault_id = t.id ORDER BY i.tag')
+        ->fetchAll(PDO::FETCH_ASSOC);
+
+    $active = $snapshot();
+    expect($active)->toHaveCount(2)->and($active[0]['revoked_at'])->toBeNull();
+    expect(fn() => $writer->revoke($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $writer->erase($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and($snapshot())
+        ->toBe($active);
+
+    $this->pdo->exec("CREATE TRIGGER reject_revoke AFTER UPDATE OF revoked_at ON vault_tokens
+         BEGIN SELECT RAISE(ABORT, 'test'); END");
+    expect(fn() => $writer->revoke($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($snapshot())
+        ->toBe($active)
+        ->and($reader->resolve($this->admin, $token)->read('city')->value)
+        ->toBe('東京')
+        ->and($search->searchExact($this->admin, 'city', '東京'))
+        ->toHaveCount(1);
+
+    $this->pdo->exec('DROP TRIGGER reject_revoke');
+    $writer->revoke($this->admin, $token);
+    $revoked = $snapshot();
+    expect($revoked[0]['revoked_at'])
+        ->toBeString()
+        ->and(array_column($revoked, 'tag'))
+        ->toBe(array_column($active, 'tag'))
+        ->and($revoked[0]['payload'])
+        ->toBe($active[0]['payload']);
+
+    // A repeated revoke must not rewrite the timestamp, even within the same second.
+    $this->pdo->exec("CREATE TRIGGER reject_rewrite BEFORE UPDATE OF revoked_at ON vault_tokens
+         BEGIN SELECT RAISE(ABORT, 'test'); END");
+    $writer->revoke($this->admin, $token);
+    expect(fn() => $writer->revoke($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $writer->erase($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and($snapshot())
+        ->toBe($revoked);
+
+    $this->pdo->exec("CREATE TRIGGER reject_erase AFTER DELETE ON vault_tokens
+         BEGIN SELECT RAISE(ABORT, 'test'); END");
+    expect(fn() => $writer->erase($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($snapshot())
+        ->toBe($revoked)
+        ->and(fn() => $reader->resolve($this->admin, $token))
+        ->toThrow(VaultException::class)
+        ->and($search->searchExact($this->admin, 'city', '東京'))
+        ->toBe([]);
+
+    $this->pdo->exec('DROP TRIGGER reject_erase');
+    $writer->erase($this->admin, $token);
+    expect(fn() => $reader->resolve($this->admin, $token))->toThrow(VaultException::class);
+    foreach (['vault_tokens', 'address_vault', 'vault_blind_indexes'] as $table) {
+        expect($observer->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
+    }
+})->group('Azukari.Vault.MutationConsistency');

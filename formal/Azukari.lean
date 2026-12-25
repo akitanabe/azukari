@@ -22,6 +22,7 @@ import Azukari.Token.TokenValidity
 import Azukari.Vault.Erase
 import Azukari.Vault.Issue
 import Azukari.Vault.Lifecycle
+import Azukari.Vault.MutationConsistency
 import Azukari.Vault.Resolve
 import Azukari.Vault.ResolveMany
 import Azukari.Vault.Revoke

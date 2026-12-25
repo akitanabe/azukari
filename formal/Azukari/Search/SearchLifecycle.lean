@@ -1,6 +1,6 @@
 import Azukari.Search.IndexConsistency
 import Azukari.Search.SearchExact
-import Azukari.Vault.Lifecycle
+import Azukari.Vault.MutationConsistency
 
 namespace Azukari.Search
 
@@ -85,6 +85,31 @@ theorem after_mutation_excluded (id : ι) (action : Mutation) (p : Policy ι)
   change searchExact q (before ++ w.candidates (run id (step id w.initialStatus (action, p))
     later) q g ++ after) = _
   rw [skip, List.append_nil]
+
+/-- The joined rows for the newly issued ID agree with the abstract lifecycle. -/
+def initialToken : StoredToken := ⟨w.persisted.1, none⟩
+
+theorem initial_token_status : w.initialToken.status = w.initialStatus := by
+  rw [initial_status_eq]
+  cases ok : w.persisted.2 with
+  | false => simp [initialToken, w.persisted_atomic.2.2 ok, StoredToken.status, emptyRows]
+  | true => simp [initialToken, w.persisted_atomic.2.1 ok, StoredToken.status, storedRows]
+
+/-- With the same snapshot of other IDs, a denied or rolled-back mutation
+    preserves search results. Only a committed mutation removes this ID. -/
+theorem search_after_write (id : ι) (action : Mutation) (p : Policy ι) (stamp writes : Nat)
+    (q : Query) (g : RowGrants) (before after : List Candidate) :
+    let result := mutate id w.initialToken action p stamp writes
+    searchExact q (before ++ w.candidates result.1.status q g ++ after) =
+      if result.2 then searchExact q (before ++ after)
+      else searchExact q (before ++ w.candidates w.initialStatus q g ++ after) := by
+  have correct := mutation_consistent id w.initialToken action p stamp writes
+  dsimp only
+  cases ok : (mutate id w.initialToken action p stamp writes).2 with
+  | false => rw [correct.2.1 ok, w.initial_token_status]; rfl
+  | true =>
+    rw [(correct.2.2 ok).1, w.initial_token_status]
+    exact w.after_mutation_excluded id action p (correct.1.mp ok).2.1 [] q g before after
 
 private def issued : IndexWrite Nat :=
   ⟨⟨false, fun _ _ => true, ["city"], by decide, fun _ => false,
