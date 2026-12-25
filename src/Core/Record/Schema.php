@@ -21,13 +21,7 @@ final readonly class Schema
         private array $masks = [],
         public array $blindIndexes = [],
     ) {
-        if (count(array_intersect($this->fields(), $blindIndexes)) !== count($blindIndexes)) {
-            throw new VaultException();
-        }
-
-        if (preg_match('/\A[a-z][a-z0-9_]*\z/', $name) !== 1) {
-            throw new VaultException();
-        }
+        SchemaValidator::validate($name, $this->fields(), $blindIndexes);
     }
 
     /** @return list<string> */

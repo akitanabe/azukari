@@ -60,6 +60,16 @@ theorem normalize_iff (fields : List String) (unique : fields.Nodup)
   · rw [← and_assoc]
     simp [h]
 
+/-- The exact keys sent to the JSON encoder satisfy the object decoder's
+    field-name contract. Encoding the values is a separate issuance step. -/
+theorem normalized_object_fields {name : List UInt8} {fields indexes : List String}
+    (schema : ValidSchema name fields indexes) (unique : fields.Nodup)
+    {nullable : String → Bool} {input : FieldMap} {out : List (String × FieldInput)}
+    (accepted : normalize fields nullable (some input) = some out) :
+    ObjectFields (out.map Prod.fst) := by
+  rw [((normalize_iff _ unique _ _ _).mp accepted).2.2]
+  simpa [List.map_map, Function.comp_def] using schema.1.2
+
 /-- Omitting any current field blocks issuance, even if the field is nullable. -/
 theorem incomplete_payload_not_issuable {fields : List String} (unique : fields.Nodup)
     (nullable : String → Bool) (input : FieldMap) {k : String} (declared : k ∈ fields)

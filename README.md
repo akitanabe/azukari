@@ -86,6 +86,8 @@ $support = new AccessContext('support');
 
 ### 2. Define your schema
 
+Declare at least one field. Field names must be valid UTF-8 strings, must not start with a NUL character, and must remain strings when used as PHP array keys. For example, PHP converts `"0"` to an integer key but keeps `"01"` as a string.
+
 Each field holds a string. Set its flag to `true` to also accept `null`. The schema defines how to mask a field. The policy above determines who receives that mask.
 
 ```php

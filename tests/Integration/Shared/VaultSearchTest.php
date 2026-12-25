@@ -60,6 +60,30 @@ it('separates tags by field and omits null values', function (): void {
     expect($tags)->toHaveCount(3)->and(array_unique($tags))->toHaveCount(2)->and($tags)->not->toContain('東京');
 })->group('Azukari.Search.IndexSelection', 'Azukari.Search.IndexConsistency');
 
+it('preserves valid field names through issuance, resolution and indexed search', function (
+    string $_database,
+    string $field,
+): void {
+    $schema = new Schema('address', [$field => false], blindIndexes: [$field]);
+    $store = vault_store($this->pdo, $schema);
+    $vault = new Vault($store, $schema, address_authorizer(), address_keys());
+    $search = new VaultSearch($store, $schema, address_authorizer(), address_keys());
+    $token = $vault->issue($this->admin, [$field => '東京']);
+
+    $matches = $search->searchExact($this->admin, $field, '東京');
+    expect($vault->resolve($this->admin, $token)->read($field)->value)
+        ->toBe('東京')
+        ->and($matches)
+        ->toHaveCount(1)
+        ->and($matches[0]->read($field)->value)
+        ->toBe('東京');
+})->with([
+    'empty field name' => '',
+    'embedded NUL' => "a\0b",
+    'leading zero' => '01',
+    'Unicode' => '市区町村',
+])->group('Azukari.Record.SchemaValidity');
+
 it('indexes empty strings but skips null and unconfigured fields', function (): void {
     $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['building']);
     $store = vault_store($this->pdo, $schema);

@@ -1,14 +1,19 @@
 namespace Azukari.Record
 
-/-- The schema name is a byte string. Field names are opaque, distinct PHP array keys. -/
+/-- The schema name is a byte string. -/
 def ValidSchemaName (name : List UInt8) : Prop :=
   ∃ first rest, name = first :: rest ∧
     ('a'.toNat ≤ first.toNat ∧ first.toNat ≤ 'z'.toNat) ∧
     ∀ b ∈ rest, ('a'.toNat ≤ b.toNat ∧ b.toNat ≤ 'z'.toNat) ∨
       ('0'.toNat ≤ b.toNat ∧ b.toNat ≤ '9'.toNat) ∨ b.toNat = '_'.toNat
 
+/-- Only UTF-8 string keys enter this model. PHP encodes an empty array as
+    a JSON list and cannot decode object properties starting with NUL. -/
+def ObjectFields (fields : List String) : Prop :=
+  fields ≠ [] ∧ ∀ f ∈ fields, f.toList.head? ≠ some '\x00'
+
 def ValidSchema (name : List UInt8) (fields indexes : List String) : Prop :=
-  ValidSchemaName name ∧ indexes.Nodup ∧ indexes ⊆ fields
+  (ValidSchemaName name ∧ ObjectFields fields) ∧ indexes.Nodup ∧ indexes ⊆ fields
 
 def validSchemaName : List UInt8 → Bool
   | [] => false
@@ -17,10 +22,10 @@ def validSchemaName : List UInt8 → Bool
     lower first && rest.all fun b =>
       lower b || ((48 ≤ b.toNat && b.toNat < 58) || b.toNat == 95)
 
-/-- Mirrors the intersection count in Schema::__construct. The caller supplies
-    the nonempty associative schema required by the PHPDoc contract. -/
+/-- Schema::__construct checks every field, including unindexed fields. -/
 def validSchema (name : List UInt8) (fields indexes : List String) : Bool :=
-  validSchemaName name && (fields.filter indexes.contains).length == indexes.length
+  (validSchemaName name && (!fields.isEmpty && fields.all (fun f => f.toList.head? != some '\x00'))) &&
+    (fields.filter indexes.contains).length == indexes.length
 
 private theorem subset_size {xs ys : List String} (unique : xs.Nodup) (sub : xs ⊆ ys) :
     xs.length ≤ ys.length ∧ (xs.length = ys.length → xs.Perm ys) := by
@@ -58,8 +63,11 @@ theorem valid_schema_iff (name : List UInt8) (fields indexes : List String)
     (unique : fields.Nodup) :
     validSchema name fields indexes = true ↔ ValidSchema name fields indexes := by
   rw [validSchema, ValidSchema, Bool.and_eq_true, beq_iff_eq, known_keys_iff _ _ unique]
+  rw [Bool.and_eq_true]
+  apply and_congr_left'
+  apply and_congr
+  case h₂ => simp [ObjectFields, List.all_eq_true, bne_iff_ne]
   cases name <;> simp [validSchemaName, ValidSchemaName, List.all_eq_true, Nat.lt_succ_iff]
-  intro _ _
   constructor
   · exact fun h => ⟨_, _, ⟨rfl, rfl⟩, h⟩
   · rintro ⟨_, _, ⟨rfl, rfl⟩, h⟩
@@ -67,5 +75,8 @@ theorem valid_schema_iff (name : List UInt8) (fields indexes : List String)
 
 example : validSchema [97, 95, 49] ["city"] ["city"] = true := by decide
 example : validSchema [97] ["city"] ["city", "city"] = false := by decide
+example : validSchema [97] [] [] = false := by decide
+example : validSchema [97] ["city", "\x00unit"] ["city"] = false := by decide
+example : validSchema [97] ["", "a\x00b", "01", "市"] [""] = true := by decide
 
 end Azukari.Record

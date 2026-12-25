@@ -32,6 +32,18 @@ it('rejects invalid schema names and unknown or repeated indexes', function (str
     'repeated' => ['address', ['city', 'city']],
 ])->group('Azukari.Record.SchemaValidity');
 
+it('rejects empty field lists and invalid field names', function (array $fields, array $indexes): void {
+    expect(fn() => new Schema('address', $fields, blindIndexes: $indexes))->toThrow(VaultException::class);
+})->with([
+    'empty schema' => [[], []],
+    'integer key' => [['city' => false, 7 => true], []],
+    'numeric key converted to integer' => [['0' => false], ['0']],
+    'leading NUL' => [["\0city" => false], []],
+    'indexed leading NUL' => [["\0city" => false], ["\0city"]],
+    'invalid UTF-8' => [["city\xFF" => true], []],
+    'indexed invalid UTF-8' => [["city\xFF" => true], ["city\xFF"]],
+])->group('Azukari.Record.SchemaValidity');
+
 it('preserves strings and permitted nulls on issue and disclosure', function (array $nullable, ?string $value): void {
     $schema = new Schema('address', $nullable);
     $input = ['building' => $value];
