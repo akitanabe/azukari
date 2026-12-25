@@ -72,3 +72,26 @@ it('hides both value and presence when disclosure is denied', function (array $p
     'explicit denial' => [['city' => Disclosure::Denied]],
     'no mask configured' => [['city' => Disclosure::Masked]],
 ]);
+
+it('rejects invalid schema names', function (string $name): void {
+    expect(fn() => new Schema($name, ['city' => false]))->toThrow(VaultException::class);
+})->with([
+    'empty' => '',
+    'leading digit' => '1address',
+    'uppercase' => 'Address',
+    'separator' => 'home-address',
+    'trailing newline' => "address\n",
+]);
+
+it('preserves empty strings and zero strings on disclosure', function (): void {
+    $schema = new Schema('address_v2', ['city' => false, 'building' => true]);
+    $values = $schema->disclose(['city' => '', 'building' => '0'], [
+        'city' => Disclosure::Full,
+        'building' => Disclosure::Full,
+    ]);
+
+    expect($values['city'])
+        ->toEqual(new DisclosureValue(Disclosure::Full, ValueState::Present, ''))
+        ->and($values['building'])
+        ->toEqual(new DisclosureValue(Disclosure::Full, ValueState::Present, '0'));
+});
