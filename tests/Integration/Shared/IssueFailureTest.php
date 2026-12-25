@@ -7,6 +7,7 @@ use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Storage\BlindIndexStore;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
+use Azukari\Core\VaultSearch;
 use PHPUnit\Framework\MockObject\Stub;
 
 beforeEach()->with('databases');
@@ -104,3 +105,96 @@ it('stops at the failing issue stage and retains only a committed reservation', 
     ['tag',             6, 1],
     ['duplicate tag',   7, 1],
 ])->group('Azukari.Vault.IssueFailure');
+
+function fail_indexed_issue(
+    BlindIndexStore&Stub $failing,
+    BlindIndexStore $store,
+    PayloadCipher&Stub $attempt,
+    string $failure,
+): void {
+    $call = static function (string $stage) use ($failure): void {
+        if ($stage === $failure) {
+            throw new RuntimeException($stage);
+        }
+    };
+    trace_issue_writes($failing, $store, $call, $failure);
+    $cipher = alternate_payload_cipher();
+    $attempt->method('formatVersion')->willReturn($cipher->formatVersion());
+    $attempt
+        ->method('encrypt')
+        ->willReturnCallback(static function (...$args) use ($call, $cipher): string {
+            $call('encrypt');
+            return $cipher->encrypt(...$args);
+        });
+}
+
+it('publishes new versions and search entries only on commit without changing earlier records', function (
+    string $_database,
+    string $failure,
+    int $charged,
+): void {
+    $this->database->migrateIndexes($this->pdo);
+    $old = indexed_vault($this->pdo)->issue($this->admin, ['city' => '東京', 'building' => '本館']);
+    $observer = $this->database->connect();
+    $rows = static fn(): array => [
+        $observer->query('SELECT * FROM vault_tokens')->fetchAll(PDO::FETCH_ASSOC),
+        $observer->query('SELECT * FROM address_vault')->fetchAll(PDO::FETCH_ASSOC),
+        $observer->query('SELECT * FROM vault_blind_indexes ORDER BY tag')->fetchAll(PDO::FETCH_ASSOC),
+    ];
+    $before = $rows();
+    $assertOldVisible = function () use ($observer, $old): void {
+        $matches = indexed_vault_search($observer)->searchExact($this->admin, 'city', '東京');
+        expect(indexed_vault($observer)->resolve($this->admin, $old)->read('city')->value)
+            ->toBe('東京')
+            ->and($matches)
+            ->toHaveCount(1)
+            ->and($matches[0]->read('building')->value)
+            ->toBe('本館');
+    };
+    $usage = static fn(): array => $observer
+        ->query('SELECT key_version, attempts FROM vault_encryption_usage ORDER BY key_version')
+        ->fetchAll(PDO::FETCH_KEY_PAIR);
+
+    $original = address_keys();
+    $keys = $this->createStub(BlindIndexKeyProvider::class);
+    $keys->method('activeTokenKeyVersion')->willReturn($original->activeTokenKeyVersion());
+    $keys->method('tokenKey')->willReturnCallback($original->tokenKey(...));
+    $keys->method('indexKey')->willReturnCallback($original->indexKey(...));
+    $keys->method('activeDataKeyVersion')->willReturn('data-2');
+    $keys->method('dataKey')->willReturnMap([['data-2', str_repeat('n', times: 32)]]);
+    $schema = indexed_schema();
+    $store = vault_store($this->pdo, $schema);
+    $failing = $this->createStub(BlindIndexStore::class);
+    $attempt = $this->createStub(PayloadCipher::class);
+    fail_indexed_issue($failing, $store, $attempt, $failure);
+    $cipher = alternate_payload_cipher();
+    $writer = new Vault($failing, $schema, address_authorizer(), $keys, $attempt);
+    $input = ['city' => '大阪', 'building' => '別館'];
+    $other = vault_store($observer, $schema);
+    $reader = new Vault($other, $schema, address_authorizer(), $keys, $cipher);
+    $search = new VaultSearch($other, $schema, address_authorizer(), $keys, $cipher);
+
+    expect(fn() => $writer->issue($this->admin, $input))
+        ->toThrow(VaultException::class)
+        ->and($rows())
+        ->toBe($before)
+        ->and($usage())
+        ->toBe(array_filter(['data-1' => 1, 'data-2' => $charged]))
+        ->and($search->searchExact($this->admin, 'city', '大阪'))
+        ->toBe([]);
+    $assertOldVisible();
+
+    $new = new Vault($store, $schema, address_authorizer(), $keys, $cipher)->issue($this->admin, $input);
+    $versions = $observer
+        ->query('SELECT key_version, format_version FROM address_vault ORDER BY key_version')
+        ->fetchAll(PDO::FETCH_KEY_PAIR);
+    expect($usage())
+        ->toBe(['data-1' => 1, 'data-2' => $charged + 1])
+        ->and($versions)
+        ->toBe(['data-1' => 1, 'data-2' => 2])
+        ->and($reader->resolve($this->admin, $new)->read('city')->value)
+        ->toBe('大阪')
+        ->and($search->searchExact($this->admin, 'city', '大阪')[0]->read('building')->value)
+        ->toBe('別館');
+    $assertOldVisible();
+})->with([['reserve', 0], ['encrypt', 1], ['duplicate tag', 1]])->group('Azukari.Vault.IssueConsistency');

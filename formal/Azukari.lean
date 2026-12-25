@@ -38,6 +38,7 @@ import Azukari.Vault.BatchEquivalence
 import Azukari.Vault.Erase
 import Azukari.Vault.IndexedIssue
 import Azukari.Vault.Issue
+import Azukari.Vault.IssueConsistency
 import Azukari.Vault.IssueFailure
 import Azukari.Vault.Lifecycle
 import Azukari.Vault.MutationConsistency

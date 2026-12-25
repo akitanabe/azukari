@@ -27,7 +27,7 @@ it('charges one attempt and exposes the committed record through both lookup and
         ->toHaveCount(1)
         ->and($matches[0]->read('building')->value)
         ->toBe('本館');
-})->group('Azukari.Vault.IndexedIssue');
+})->group('Azukari.Vault.IndexedIssue', 'Azukari.Vault.IssueConsistency');
 
 it('retains only the reservation when a token hash is already taken', function (
     string $_database,
@@ -97,5 +97,6 @@ it('retains only the reservation when a token hash is already taken', function (
     expect($lookup)->toThrow(VaultException::class);
 })->with([['active', 1], ['revoked', 0], ['other version', 1], ['other schema', 0]])->group(
     'Azukari.Vault.IndexedIssue',
+    'Azukari.Vault.IssueConsistency',
     'Azukari.Vault.TokenLookup',
 );
