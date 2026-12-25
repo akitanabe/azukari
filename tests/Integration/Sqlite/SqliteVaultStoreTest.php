@@ -137,7 +137,7 @@ it('rejects an invalid column type even when every other stored value is valid',
     });
 
     expect(fn() => $store->findRecord('hash', 'token-1'))->toThrow(VaultException::class);
-})->with(['id', 'revoked_at', 'payload', 'key_version', 'format_version']);
+})->with(['id', 'revoked_at', 'payload', 'key_version', 'format_version'])->group('Azukari.Storage.RowDecoding');
 
 it('keeps indexed writes atomic while retaining charges for failed attempts', function (): void {
     $this->database->migrateIndexes($this->pdo);

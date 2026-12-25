@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Azukari\Core\Authorization\VaultAuthorizer;
+use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
 
 beforeEach()->with('databases');
@@ -27,7 +29,10 @@ it('round trips records with natural or lowercase column names', function (strin
     $vault = address_vault($this->pdo);
     $token = $vault->issue($this->admin, sample_address());
     expect($vault->resolve($this->admin, $token)->read('city')->value)->toBe('千代田区');
-})->with([PDO::CASE_NATURAL, PDO::CASE_LOWER])->group('Azukari.Storage.ConnectionValidity');
+})->with([PDO::CASE_NATURAL, PDO::CASE_LOWER])->group(
+    'Azukari.Storage.ConnectionValidity',
+    'Azukari.Storage.RowDecoding',
+);
 
 it('rejects changed fetch settings before reserving an attempt or writing a record', function (): void {
     $this->pdo->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
@@ -37,3 +42,37 @@ it('rejects changed fetch settings before reserving an attempt or writing a reco
         expect($this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
     }
 })->group('Azukari.Storage.ConnectionValidity');
+
+it('rechecks the connection before any operation can call the policy or change state', function (): void {
+    $this->database->migrateIndexes($this->pdo);
+    $schema = indexed_schema();
+    $writer = indexed_vault($this->pdo);
+    $values = ['city' => '東京', 'building' => null];
+    $token = $writer->issue($this->admin, $values);
+    $policy = $this->createMock(VaultAuthorizer::class);
+    $policy->expects($this->never())->method('authorize');
+    $vault = new Vault(vault_store($this->pdo, $schema), $schema, $policy, address_keys());
+    $search = indexed_vault_search($this->pdo, $policy);
+
+    $this->pdo->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
+    foreach ([
+        fn() => $vault->issue($this->admin, $values),
+        fn() => $vault->resolve($this->admin, $token),
+        fn() => $vault->resolveMany($this->admin, []),
+        fn() => $vault->resolveMany($this->admin, [$token]),
+        fn() => $vault->revoke($this->admin, $token),
+        fn() => $vault->erase($this->admin, $token),
+        fn() => $search->searchExact($this->admin, 'city', '東京'),
+    ] as $call) {
+        expect($call)->toThrow(VaultException::class);
+    }
+    $this->pdo->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, false);
+    expect($this->pdo->inTransaction())
+        ->toBeFalse()
+        ->and($this->pdo->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
+        ->toBe(1)
+        ->and($writer->resolve($this->admin, $token)->read('city')->value)
+        ->toBe('東京')
+        ->and(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京'))
+        ->toHaveCount(1);
+})->group('Azukari.Storage.ConnectionBoundary', 'Azukari.Storage.ConnectionValidity');
