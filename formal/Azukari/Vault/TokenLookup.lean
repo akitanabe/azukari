@@ -68,10 +68,11 @@ theorem lookup_iff (ctx : Lookup) (db : TokenTable ι) (token : Token) (row : To
     simp only [Option.filter]
     split <;> rename_i h
     · simp at h
+      obtain ⟨⟨⟨version, schema⟩, tokenPresent⟩, payloadPresent⟩ := h
       simp only [Option.some.injEq]
       constructor
       · rintro rfl
-        simp [StoredToken.status, h.1.1.1, h.1.1.2, h.1.2, h.2]
+        simp [StoredToken.status, version, schema, tokenPresent, payloadPresent]
         split <;> decide
       · exact And.left
     · simp only [reduceCtorEq, false_iff, Option.some.injEq]
@@ -100,24 +101,32 @@ theorem wrong_scope_rejected (ctx : Lookup) (db : TokenTable ι) (req : ReadRequ
     cases found
     exact (wrong.elim (· schema) (· version)).elim
 
-/-- Store the newly issued row under its token hash on commit. The issuance
-    model assumes a fresh ID and hash. A conflicted insert has not committed. -/
+/-- Extend the fresh-ID issuance model with the unique token_hash constraint.
+    A conflicting insert cannot replace an existing record. -/
 def registerIssue (ctx : Lookup) (db : TokenTable ι) (w : IndexWrite ι)
     (id : ι) (token : Token) : TokenTable ι :=
-  fun hash => if w.persisted.2 && hash == ctx.digest token then
+  fun hash => if w.persisted.2 && hash == ctx.digest token && (db hash).isNone then
     some ⟨id, w.schema, ctx.version, w.initialToken, w.payload⟩
   else db hash
 
+theorem existing_hash_preserved (ctx : Lookup) (db : TokenTable ι) (w : IndexWrite ι)
+    (id : ι) (token : Token) (taken : db (ctx.digest token) ≠ none) :
+    registerIssue ctx db w id token = db := by
+  funext hash
+  by_cases h : hash = ctx.digest token
+  · simp [registerIssue, h, taken]
+  · simp [registerIssue, beq_eq_false_iff_ne.mpr h]
+
 theorem issued_token_resolves (ctx : Lookup) (db : TokenTable ι) (w : IndexWrite ι)
     (id : ι) (req : ReadRequest ι) (ok : w.persisted.2 = true) (same : w.schema = ctx.schema)
-    (grant : OperationPermitted req.policy (.resolve id)) :
+    (fresh : db (ctx.digest req.token) = none) (grant : OperationPermitted req.policy (.resolve id)) :
     resolveToken ctx (registerIssue ctx db w id req.token) req =
       some ⟨id, w.payload, req.grants id⟩ := by
   apply (resolve_token_iff ..).mpr
   have active : w.initialToken.status = .active := by
     simp [w.initial_token_status, w.initial_status_eq, ok]
   exact ⟨⟨id, w.schema, ctx.version, w.initialToken, w.payload⟩,
-    ⟨by simp [registerIssue, ok], same, rfl, by simp [active]⟩, active, grant, rfl⟩
+    ⟨by simp [registerIssue, ok, fresh], same, rfl, by simp [active]⟩, active, grant, rfl⟩
 
 theorem other_hash_unchanged (ctx : Lookup) (db : TokenTable ι) (w : IndexWrite ι)
     (id : ι) (token : Token) (hash : String) (other : hash ≠ ctx.digest token) :

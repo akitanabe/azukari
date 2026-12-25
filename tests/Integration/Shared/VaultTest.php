@@ -27,6 +27,20 @@ it('returns the issued value to an authorized subject across connections', funct
     }
 })->group('Azukari.Vault.TokenLookup');
 
+it('preserves the original lookup when an insert repeats a token hash', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $hash = $this->pdo->query('SELECT token_hash FROM vault_tokens')->fetchColumn();
+    $store = vault_store($this->pdo, AddressVault::schema());
+    $payload = ['bytes' => 'unused', 'keyVersion' => 'data-1', 'formatVersion' => 1];
+
+    expect(fn() => $store->insert(bin2hex(random_bytes(16)), $hash, 'token-1', $payload))
+        ->toThrow(PDOException::class)
+        ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
+        ->toBe('千代田区')
+        ->and($this->pdo->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())
+        ->toBe(1);
+})->group('Azukari.Vault.TokenLookup');
+
 it('issues and resolves records using the configured payload format', function (): void {
     $cipher = alternate_payload_cipher();
     $schema = AddressVault::schema();
