@@ -183,7 +183,7 @@ theorem issued_read {α : Type} (s : History.State) (a : Attempt) (ctx : Lookup)
     (caller : α) (p : Authorizer α String)
     (grant : (p ⟨caller, .vault .resolve, a.write.schema, some a.id, a.write.req.fields⟩).allowed = true)
     (compatible : a.format = rt.format) (kept : rt.available a.write.dataKey = true) :
-    let scope : Scope α := ⟨caller, a.write.schema, a.write.req.fields⟩
+    let scope := History.scopeFor a caller
     let decision := p (vaultRequest scope .resolve (some a.id))
     let view := discloseRecord scope.fields a.write.payload decision.fields masks
     ∃ held, (History.issue s a).db.resolve ctx (readRequest scope p a.token) = some held ∧
@@ -194,7 +194,8 @@ theorem issued_read {α : Type} (s : History.State) (a : Attempt) (ctx : Lookup)
   obtain ⟨out, norm⟩ :=
     ((transition_correct s.db { a with write.usage := s.usage }).commit_iff.mp issued).1.1.2.2.1
   refine ⟨_, History.issued_lookup s a ctx storeSchema configured issued caller p grant, rfl, ?_⟩
-  rw [first_read_ok _ _ _ _ _ _ _ _ a.write.req.unique a.write.req.input
+  have unique : scope.fields.Nodup := a.write.req.unique
+  rw [first_read_ok _ _ _ _ _ _ _ _ unique a.write.req.input
     ⟨⟨compatible, kept, rfl, rfl⟩, norm.1⟩, normalized_fields a.write out norm]
 
 private def original : Envelope :=

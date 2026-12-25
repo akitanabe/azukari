@@ -156,6 +156,58 @@ theorem search_and_first_read (s : State) (payloads : Payloads s.db)
     rw [first_read_ok _ _ _ _ _ _ _ _ unique input ⟨opened, valid⟩, fields]
     rfl
 
+/-- Couple the Issue request to the same configured store, query, and
+    lookup. A committed indexed value reaches the candidate list. On this
+    row the only remaining load requirements are format and key availability,
+    and even those apply only when both row grants permit opening. -/
+theorem issued_candidate {β : Type} (s : State) (payloads : Payloads s.db)
+    (a : Attempt) (writer : β) (issuer : Authorizer β String) (caller : α)
+    (storeSchema : List UInt8) (ctx : Lookup) (configured : lookupForStore a storeSchema = some ctx)
+    (fresh : a.id ∉ s.db.rows.map TokenEntry.id)
+    (issued : (transition s.db { asIssuer a writer issuer with write.usage := s.usage }).issued.isSome = true)
+    (member : q.field ∈ a.write.indexes) (hit : a.write.req.input.get q.field = .bytes q.value) :
+    let b := asIssuer a writer issuer
+    let scope := scopeFor b caller
+    let query := { q with indexes := b.write.indexes }
+    let idx := indexed scope p query b.write.tag
+    let after := (History.issue s b).db
+    let objects := payloads.afterIssue (s := s) b fresh issued
+    (issuer ⟨writer, .vault .issue, storeSchema, none, a.write.req.fields⟩).allowed = true ∧
+    ctx.schema = idx.schema ∧ newRow b ∈ idx.candidates after.rows ∧
+    (CanVisit scope p query b.write.tag after objects rt b.write.req.nullable (newRow b) ↔
+      (FullSearch scope p q.field (some a.id) ∧
+        (p (vaultRequest scope .resolve (some a.id))).allowed = true →
+        a.format = rt.format ∧ rt.available a.write.dataKey = true)) := by
+  intro b scope query idx after objects
+  have spec := transition_correct s.db { b with write.usage := s.usage }
+  have ready := (spec.commit_iff.mp issued).1.1
+  obtain ⟨_, added, version, _⟩ := spec.publish issued
+  have present : newRow b ∈ after.rows := by
+    simp only [after, History.issue, Records.rows, added, List.map_cons]
+    exact List.mem_cons_self
+  have eq := (lookup_for_store_iff ..).mp configured
+  refine ⟨by rw [eq.1]; exact ready.2.1, by rw [eq.2]; rfl, ?_, ?_⟩
+  · have tagged : idx.tag idx.query.field idx.query.value ∈ (newRow b).stored.rows.tags := by
+      let w := IndexedIssue.checkedWrite b.ctx s.db.table { b.write with usage := s.usage } b.token
+      have inserted : w.persisted.2 = true :=
+        (IndexedIssue.indexed_issue_atomic ..).1.mpr (spec.commit_iff.mp issued).2.2
+      have found := (w.stored_tag_iff (w.tag q.field q.value)).mpr
+        ⟨inserted, q.field, member, q.value, hit, rfl⟩
+      rw [(w.committed_indexes inserted).1] at found
+      exact found
+    simp [IndexedQuery.candidates, present, tagged,
+      show (newRow b).schema = idx.schema from rfl, show (newRow b).stored.status = .active from rfl]
+  · obtain ⟨out, norm⟩ := ready.2.2.1
+    have storedVersion : after.versions b.id = ⟨b.write.dataKey, b.format⟩ := version
+    have object : objects.get b.id = issuedEnvelope b := by simp [objects, Payloads.afterIssue]
+    unfold CanVisit
+    apply forall_congr' (fun _ => ?_)
+    change (∃ input, Opens rt scope.schema b.id (after.versions b.id) (objects.get b.id) input ∧
+      (Matches input query → ValidPayload scope.fields b.write.req.nullable input)) ↔ _
+    rw [storedVersion, object]
+    exact ⟨fun ⟨_, opened, _⟩ => ⟨opened.1, opened.2.1⟩,
+      fun h => ⟨b.write.req.input, ⟨h.1, h.2, rfl, rfl⟩, fun _ => norm.1⟩⟩
+
 private def city : Query := ⟨[], ["city"], fun _ => none, "city", [65], false, none⟩
 private def caller : Scope Nat := ⟨1, [97], ["city", "unit"]⟩
 private def auth (allow : Bool) : Authorizer Nat String := fun req =>

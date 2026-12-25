@@ -34,7 +34,16 @@ def issue (a : Attempt) : State :=
   let result := transition s.db { a with write.usage := s.usage }
   ⟨result.records, result.usage⟩
 
-open RequestConsistency in
+open RequestConsistency
+
+/-- All calls on this configuration address the issuing schema. The
+    request context and decisions may differ for each operation. -/
+def scopeFor {α : Type} (a : Attempt) (caller : α) : Scope α :=
+  ⟨caller, a.write.schema, a.write.req.fields⟩
+
+def asIssuer {α : Type} (a : Attempt) (caller : α) (p : Authorizer α String) : Attempt :=
+  { a with write.req.policy := policy (scopeFor a caller) p }
+
 /-- With the same token provider, a committed issue round-trips through
     the store accepted at construction. Resolve has its own caller and grant.
     The data key and format are captured, not checked until first read. -/
@@ -43,13 +52,13 @@ theorem issued_lookup {α : Type} (a : Attempt) (ctx : Lookup) (storeSchema : Li
     (issued : (transition s.db { a with write.usage := s.usage }).issued.isSome = true)
     (caller : α) (p : Authorizer α String)
     (grant : (p ⟨caller, .vault .resolve, a.write.schema, some a.id, a.write.req.fields⟩).allowed = true) :
-    let scope : Scope α := ⟨caller, a.write.schema, a.write.req.fields⟩
+    let scope := scopeFor a caller
     let decision := p (vaultRequest scope .resolve (some a.id))
     (issue s a).db.resolve ctx (readRequest scope p a.token) =
       some ⟨⟨a.id, a.write.payload, decision.fields⟩, ⟨a.write.dataKey, a.format⟩⟩ := by
   rw [((lookup_for_store_iff ..).mp configured).2]
   exact committed_resolve s.db { a with write.usage := s.usage } issued
-    (readRequest ⟨caller, a.write.schema, a.write.req.fields⟩ p a.token) rfl grant
+    (readRequest (scopeFor a caller) p a.token) rfl grant
 
 private abbrev Entry := String × IndexedQuery.Row
 
@@ -345,6 +354,13 @@ private def attempt (id : String) : Attempt :=
       fun _ _ => "tag", "key", 3, fun _ => 0⟩
   let token : Token := ⟨List.replicate 64 97, (Token.valid_token_iff _).mp (by decide)⟩
   ⟨"v1", (fun _ => "hash"), w, token, id, 1, {}⟩
+
+private def issuer : Authorizer Nat String := fun req =>
+  ⟨req.context == 1 && req.operation == .vault .issue && req.schema == [97] &&
+    req.vaultId.isNone && req.fields == ["city"], fun _ => none⟩
+
+#guard (transition empty.db (asIssuer (attempt "a") 1 issuer)).issued.isSome
+#guard (transition empty.db (asIssuer (attempt "a") 2 issuer)).issued.isNone
 
 private def mutation (action : Mutation) (writes : Nat) : Write :=
   .modify ⟨(attempt "a").ctx, (attempt "a").token, action, fun _ _ => true, 1, writes⟩
