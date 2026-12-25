@@ -49,14 +49,14 @@ it('matches only the selected field exactly and excludes revoked and erased reco
         ->toBe('中央区東')
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
         ->toBe(2);
-})->group('Azukari.Search.SearchExact');
+})->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchLifecycle');
 
 it('separates tags by field and omits null values', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '東京']);
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => null]);
     $tags = $this->pdo->query('SELECT tag FROM vault_blind_indexes')->fetchAll(PDO::FETCH_COLUMN);
     expect($tags)->toHaveCount(3)->and(array_unique($tags))->toHaveCount(2)->and($tags)->not->toContain('東京');
-})->group('Azukari.Search.IndexSelection');
+})->group('Azukari.Search.IndexSelection', 'Azukari.Search.IndexConsistency');
 
 it('indexes empty strings but skips null and unconfigured fields', function (): void {
     $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['building']);
@@ -77,7 +77,40 @@ it('indexes empty strings but skips null and unconfigured fields', function (): 
         ->toBe([])
         ->and(fn() => $search->searchExact($this->admin, 'city', 'A'))
         ->toThrow(VaultException::class);
-})->group('Azukari.Search.IndexSelection', 'Azukari.Search.SearchEligibility', 'Azukari.Search.SearchExact');
+})->group(
+    'Azukari.Search.IndexSelection',
+    'Azukari.Search.IndexConsistency',
+    'Azukari.Search.SearchEligibility',
+    'Azukari.Search.SearchExact',
+);
+
+it('indexes the normalized fields by name regardless of input order', function (): void {
+    $this->indexed->issue($this->admin, ['building' => '01', 'city' => '1']);
+    $this->indexed->issue($this->admin, ['city' => '01', 'building' => '1']);
+
+    foreach (['city' => 'building', 'building' => 'city'] as $field => $other) {
+        $matches = $this->search->searchExact($this->admin, $field, '01');
+        expect($matches)
+            ->toHaveCount(1)
+            ->and($matches[0]->read($field)->value)
+            ->toBe('01')
+            ->and($matches[0]->read($other)->value)
+            ->toBe('1');
+    }
+})->group('Azukari.Search.IndexConsistency');
+
+it('leaves no searchable entry when normalization fails', function (string $_database, array $input): void {
+    expect(fn() => $this->indexed->issue($this->admin, $input))
+        ->toThrow(VaultException::class)
+        ->and($this->search->searchExact($this->admin, 'city', '東京'))
+        ->toBe([])
+        ->and((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
+        ->toBe(0);
+})->with([
+    'absent nullable field' => [['city' => '東京']],
+    'unknown field' => [['city' => '東京', 'building' => null, 'street' => '駅前']],
+    'non-string field' => [['city' => '東京', 'building' => 1]],
+])->group('Azukari.Search.IndexConsistency');
 
 it('rejects unauthorized or unconfigured searches even without hits', function (): void {
     $unindexed = AddressVault::schema();
@@ -318,7 +351,7 @@ it('finds indexed records across connections and removes their tags on erasure',
 
     $this->indexed->erase($this->admin, $token);
     expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
-});
+})->group('Azukari.Search.SearchLifecycle');
 
 it('distinguishes an empty indexed value from null and zero across connections', function (): void {
     foreach (['empty' => '', 'missing' => null, 'zero' => '0'] as $city => $building) {
@@ -336,7 +369,7 @@ it('distinguishes an empty indexed value from null and zero across connections',
         ->toHaveCount(1)
         ->and($zero[0]->read('city')->value)
         ->toBe('zero');
-});
+})->group('Azukari.Search.IndexConsistency', 'Azukari.Search.MatchesExact');
 
 it('keeps other records searchable when erasing a record with identical tags', function (): void {
     $data = ['city' => '東京', 'building' => '本館'];
@@ -358,7 +391,7 @@ it('keeps other records searchable when erasing a record with identical tags', f
         ->toBe('本館')
         ->and((int) $other->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
         ->toBe(2);
-});
+})->group('Azukari.Search.SearchLifecycle');
 
 it('fails the entire search when an authorized matching payload cannot be authenticated', function (): void {
     $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '本館']);

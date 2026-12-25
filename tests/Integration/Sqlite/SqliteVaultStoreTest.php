@@ -76,7 +76,8 @@ it('rolls back the entire issue if index insertion fails', function (): void {
     foreach (['vault_tokens', 'address_vault', 'vault_blind_indexes'] as $table) {
         expect((int) $this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
     }
-});
+    expect(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京'))->toBe([]);
+})->group('Azukari.Search.SearchLifecycle');
 
 it('removes tags even when erasing through an unindexed SQLite connection', function (): void {
     $this->database->migrateIndexes($this->pdo);
@@ -84,8 +85,11 @@ it('removes tags even when erasing through an unindexed SQLite connection', func
     $connection = $this->database->connect();
     $connection->exec('PRAGMA foreign_keys = OFF');
     address_vault($connection)->erase($this->admin, $token);
-    expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
-});
+    expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
+        ->toBe(0)
+        ->and(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京'))
+        ->toBe([]);
+})->group('Azukari.Search.SearchLifecycle');
 
 it('rejects an invalid column type even when every other stored value is valid', function (string $column): void {
     // Untyped SQLite columns simulate a schema that does not enforce the expected storage types.
