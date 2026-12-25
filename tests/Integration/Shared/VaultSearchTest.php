@@ -139,3 +139,55 @@ it('finds indexed records across connections and removes their tags on erasure',
     $this->indexed->erase($this->admin, $token);
     expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())->toBe(0);
 });
+
+it('distinguishes an empty indexed value from null and zero across connections', function (): void {
+    foreach (['empty' => '', 'missing' => null, 'zero' => '0'] as $city => $building) {
+        $this->indexed->issue($this->admin, ['city' => $city, 'building' => $building]);
+    }
+    $reader = indexed_vault_search($this->database->connect());
+    $empty = $reader->searchExact($this->admin, 'building', '');
+    $zero = $reader->searchExact($this->admin, 'building', '0');
+
+    expect($empty)
+        ->toHaveCount(1)
+        ->and($empty[0]->read('city')->value)
+        ->toBe('empty')
+        ->and($zero)
+        ->toHaveCount(1)
+        ->and($zero[0]->read('city')->value)
+        ->toBe('zero');
+});
+
+it('keeps other records searchable when erasing a record with identical tags', function (): void {
+    $data = ['city' => '東京', 'building' => '本館'];
+    $first = $this->indexed->issue($this->admin, $data);
+    $second = $this->indexed->issue($this->admin, $data);
+    $other = $this->database->connect();
+    $reader = indexed_vault_search($other);
+
+    expect($reader->searchExact($this->admin, 'city', '東京'))->toHaveCount(2);
+    $this->indexed->erase($this->admin, $first);
+
+    expect($reader->searchExact($this->admin, 'city', '東京'))
+        ->toHaveCount(1)
+        ->and($reader->searchExact($this->admin, 'building', '本館'))
+        ->toHaveCount(1)
+        ->and(fn() => indexed_vault($other)->resolve($this->admin, $first))
+        ->toThrow(VaultException::class)
+        ->and(indexed_vault($other)->resolve($this->admin, $second)->read('building')->value)
+        ->toBe('本館')
+        ->and((int) $other->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
+        ->toBe(2);
+});
+
+it('fails the entire search when an authorized matching payload cannot be authenticated', function (): void {
+    $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '本館']);
+    $this->pdo->exec("UPDATE address_vault SET payload = X'00'");
+    $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '別館']);
+    $reader = indexed_vault_search($this->database->connect());
+
+    expect(fn() => $reader->searchExact($this->admin, 'city', '東京'))
+        ->toThrow(VaultException::class)
+        ->and($reader->searchExact($this->admin, 'building', '別館')[0]->read('city')->value)
+        ->toBe('東京');
+});

@@ -89,3 +89,37 @@ it('resolves records across connections with batch order and field permissions',
         ->and($operatorRecord->read('postal_code')->disclosure)
         ->toBe(Disclosure::Masked);
 });
+
+it('defers payload errors to the affected record without blocking other batch reads', function (): void {
+    $damaged = $this->vault->issue($this->admin, sample_address());
+    $this->pdo->exec("UPDATE address_vault SET payload = X'00'");
+    $valid = $this->vault->issue($this->admin, array_replace(sample_address(), ['city' => '大阪市']));
+    $reader = address_vault($this->database->connect());
+
+    [$first, $second] = $reader->resolveMany($this->admin, [$damaged, $valid]);
+
+    expect(fn() => $first->read('city'))
+        ->toThrow(VaultException::class)
+        ->and($second->read('city')->value)
+        ->toBe('大阪市');
+});
+
+it('rejects the entire batch when a stored token belongs to another schema or key version', function (
+    string $_database,
+    string $change,
+): void {
+    $excluded = $this->vault->issue($this->admin, sample_address());
+    $this->pdo->exec($change);
+    $active = $this->vault->issue($this->admin, sample_address());
+    $reader = address_vault($this->database->connect());
+
+    expect(fn() => $reader->resolve($this->admin, $excluded))
+        ->toThrow(VaultException::class)
+        ->and(fn() => $reader->resolveMany($this->admin, [$active, $excluded]))
+        ->toThrow(VaultException::class)
+        ->and($reader->resolveMany($this->admin, [$active])[0]->read('city')->value)
+        ->toBe('千代田区');
+})->with([
+    'different schema' => "UPDATE vault_tokens SET schema_name = 'other'",
+    'different token key version' => "UPDATE vault_tokens SET token_key_version = 'token-2'",
+]);

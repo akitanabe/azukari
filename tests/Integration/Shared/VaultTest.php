@@ -127,3 +127,10 @@ it('rejects issuance after the data key reaches its encryption limit across conn
         ->and($this->vault->resolve($this->admin, $token)->read('city')->value)
         ->toBe('千代田区');
 });
+
+it('rejects a store connection that would silently ignore SQL failures', function (): void {
+    $connection = $this->database->connect();
+    $connection->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);
+
+    expect(fn() => address_vault($connection))->toThrow(VaultException::class);
+});

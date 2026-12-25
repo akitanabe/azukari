@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Azukari\Core\Record\Schema;
 use Azukari\Core\VaultException;
 
 it('rolls back issuance and retains the encryption attempt when the payload write fails', function (): void {
@@ -30,4 +31,21 @@ it('enforces the encryption attempt limit with MySQL found rows enabled', functi
         ->toThrow(VaultException::class)
         ->and((int) $this->pdo->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
         ->toBe(16_777_216);
+});
+
+it('rejects a connection with autocommit disabled', function (): void {
+    $connection = $this->database->connect([PDO::ATTR_AUTOCOMMIT => false]);
+
+    expect(fn() => address_vault($connection))->toThrow(VaultException::class);
+});
+
+it('reserves space for the payload table suffix in MySQL identifiers', function (): void {
+    $name = str_repeat('a', times: 58);
+    $schema = new Schema($name, ['city' => false]);
+    $tooLong = new Schema($name . 'a', ['city' => false]);
+
+    expect(vault_store($this->pdo, $schema)->schemaName())
+        ->toBe($name)
+        ->and(fn() => vault_store($this->pdo, $tooLong))
+        ->toThrow(VaultException::class);
 });

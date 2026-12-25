@@ -70,3 +70,26 @@ it('preserves the first revocation time and erases only the revoked record', fun
         ->and((int) $this->pdo->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
         ->toBe(1);
 });
+
+it('requires authorization again for a revoked token and releases the transaction after denial', function (): void {
+    $token = $this->vault->issue($this->admin, sample_address());
+    $this->vault->revoke($this->admin, $token);
+    $operator = new AccessContext('operator');
+    $other = $this->database->connect();
+
+    expect(fn() => $this->vault->revoke($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and($this->pdo->inTransaction())
+        ->toBeFalse()
+        ->and(fn() => $this->vault->erase($operator, $token))
+        ->toThrow(VaultException::class)
+        ->and($this->pdo->inTransaction())
+        ->toBeFalse()
+        ->and((int) $other->query('SELECT COUNT(*) FROM vault_tokens WHERE revoked_at IS NOT NULL')->fetchColumn())
+        ->toBe(1)
+        ->and((int) $other->query('SELECT COUNT(*) FROM address_vault')->fetchColumn())
+        ->toBe(1);
+
+    $this->vault->erase($this->admin, $token);
+    expect((int) $other->query('SELECT COUNT(*) FROM vault_tokens')->fetchColumn())->toBe(0);
+});
