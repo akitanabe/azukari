@@ -9,11 +9,9 @@ use Azukari\Core\Authorization\AccessDecision;
 use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\Operation;
 use Azukari\Core\Authorization\VaultAuthorizer;
-use Azukari\Core\Cryptography\BlindIndex;
 use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
 use Azukari\Core\Cryptography\PayloadCipher;
-use Azukari\Core\Cryptography\PayloadContext;
 use Azukari\Core\Cryptography\VaultKeyProvider;
 use Azukari\Core\Record\Record;
 use Azukari\Core\Record\Schema;
@@ -26,6 +24,7 @@ use SensitiveParameter;
 /**
  * Uses a store configured for the same registered schema.
  * Indexed schemas require BlindIndexStore and BlindIndexKeyProvider on every writer.
+ * Binding requires a TokenAnchorStore and an authorizer that also implements TokenAnchorAuthorizer.
  * Only records issued with the configured indexes and key are searchable.
  * Uses one configured payload format for both writing and reading.
  * Callers must leave transaction management to Vault.
@@ -35,9 +34,12 @@ use SensitiveParameter;
  */
 final readonly class Vault
 {
+    use VaultIssuance;
+
     private VaultRecordReader $reader;
     private PayloadCipher $cipher;
     private ?BlindIndexKeyProvider $indexKeys;
+    private ?BlindIndexStore $indexStore;
 
     public function __construct(
         private VaultStore $store,
@@ -54,51 +56,14 @@ final readonly class Vault
         $this->reader = new VaultRecordReader($schema, $keys, $this->cipher);
         if ($schema->blindIndexes === []) {
             $this->indexKeys = null;
+            $this->indexStore = null;
             return;
         }
         if (!$store instanceof BlindIndexStore || !$keys instanceof BlindIndexKeyProvider) {
             throw new VaultException();
         }
         $this->indexKeys = $keys;
-    }
-
-    /**
-     * Issue an immutable record after checking permission to write the schema.
-     *
-     * @param array<string, mixed> $value
-     */
-    public function issue(AccessContext $context, #[SensitiveParameter] array $value): Token
-    {
-        return VaultException::run(function () use ($context, $value): Token {
-            $this->store->requireOutsideTransaction();
-            $this->authorize($context, Operation::Issue, null);
-            $values = $this->schema->normalize($value);
-            $plaintext = json_encode($values, JSON_THROW_ON_ERROR);
-            $token = new Token(bin2hex(random_bytes(32)));
-            $id = bin2hex(random_bytes(16));
-            $tokenKeyVersion = $this->keys->activeTokenKeyVersion();
-            $tokenHash = $token->lookupHash($this->keys->tokenKey($tokenKeyVersion));
-            $keyVersion = $this->keys->activeDataKeyVersion();
-            $key = $this->keys->dataKey($keyVersion);
-            $formatVersion = $this->cipher->formatVersion();
-            $payloadContext = new PayloadContext($id, $this->schema->name, $formatVersion, $keyVersion);
-            $this->store->reserveEncryptionAttempt($keyVersion);
-            $payload = $this->cipher->encrypt($plaintext, $key, $payloadContext->associatedData());
-
-            $encrypted = [
-                'bytes' => $payload,
-                'keyVersion' => $keyVersion,
-                'formatVersion' => $formatVersion,
-            ];
-            if ($this->indexKeys !== null && $this->store instanceof BlindIndexStore) {
-                $tags = BlindIndex::tags($this->indexKeys->indexKey(), $this->schema, $values);
-                $this->store->insert($id, $tokenHash, $tokenKeyVersion, $encrypted, $tags);
-                return $token;
-            }
-
-            $this->store->insert($id, $tokenHash, $tokenKeyVersion, $encrypted);
-            return $token;
-        });
+        $this->indexStore = $store;
     }
 
     /**

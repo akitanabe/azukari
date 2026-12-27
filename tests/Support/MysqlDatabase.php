@@ -28,6 +28,22 @@ final class MysqlDatabase
         $this->createTables($pdo, '001_address.sql');
     }
 
+    public function migrateAnchors(PDO $pdo): void
+    {
+        $sql = file_get_contents(__DIR__ . '/../../example/migrations/mysql/003_token_anchors.sql');
+        [$create, $alter] = explode(';', $sql, limit: 2);
+        $pdo->exec($create);
+        // Drop the referencing vault_tokens table before its parent.
+        array_unshift($this->createdTables, 'vault_token_anchors');
+        $pdo->exec($alter);
+    }
+
+    public function migrateContact(PDO $pdo): void
+    {
+        $pdo->exec('CREATE TABLE contact_vault LIKE address_vault');
+        $this->createdTables[] = 'contact_vault';
+    }
+
     public function migrateIndexes(PDO $pdo): void
     {
         $this->createTables($pdo, '002_blind_indexes.sql');

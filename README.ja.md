@@ -129,10 +129,59 @@ echo $record->read('price')->disclosure->name, PHP_EOL;  // Denied
 | メソッド | 動作 |
 |---|---|
 | `issue()` | 発行後に内容を変更できないレコードを暗号化して保存し、トークンを返す。索引が設定されていれば同時に保存する。 |
+| `issueWithAnchor()` | 有効な `TokenAnchor` 1つに紐づけてトークンを発行する。発行後の紐づけ変更や、失敗時の単独発行への切り替えは行わない。 |
 | `resolve()` | トークンでレコードを特定し、参照権限を確認して `Record` を返す。 |
 | `resolveMany()` | 入力順と重複を維持して一括参照する。存在しない、失効済み、または参照を拒否されたレコードが1件でもあれば呼び出し全体が失敗する。 |
 | `revoke()` | レコードを残したまま、以降の参照と検索の対象から外す。 |
 | `erase()` | 稼働中の DB からトークン、暗号化された本体、索引を消去する。失効済みのレコードも消去できる。 |
+
+### TokenAnchor で複数レコードへのアクセスを一括で止める
+
+[TokenAnchor](src/Core/TokenAnchor.php) は、複数のトークンをまとめて管理するための識別子です。同じ管理領域で DB、トークン用の鍵、鍵のバージョンを共有していれば、スキーマをまたいで利用できます。アンカー自体にデータを保存したり、アンカーを入れ子にしたりはできません。紐づけはトークンの新規発行時に限ります。
+
+マイグレーション 001 の後に 003 を適用し、**紐づけたトークンを発行する前に、検索や独自ストアを含むすべての読み取り元を更新してください**。旧版ではアンカーの失効が反映されません。既存のトークンは単独のままです。単独発行だけを使う DB では 003 は不要です。
+
+紐づけて発行する場合は [TokenAnchorStore](src/Core/Storage/TokenAnchorStore.php) と、`VaultAuthorizer` と [TokenAnchorAuthorizer](src/Core/Authorization/TokenAnchorAuthorizer.php) の両方を実装した認可クラスを使います。同じ主体がスキーマへの発行権限（`Issue`）と、そのアンカーとスキーマへの紐づけ権限（`Add`）の両方を持つ必要があります。アンカーの管理権限からレコードの操作権限は継承されません。
+
+次の例は冒頭のデモに追記できます。ここでは管理者がすべてのアンカーを管理し、発行担当者がすべてのアンカーに契約を紐づけられます。対象を限定するには、`Add` と `Revoke` の判定時に `$request->anchorId` も確認してください。
+
+```php
+use Azukari\Core\Authorization\{TokenAnchorAccessRequest, TokenAnchorAuthorizer, TokenAnchorOperation};
+use Azukari\Core\TokenAnchorManager;
+
+$pdo->exec(file_get_contents(__DIR__ . '/example/migrations/003_token_anchors.sql'));
+$policy = new class($authorizer) implements VaultAuthorizer, TokenAnchorAuthorizer {
+    public function __construct(private VaultAuthorizer $records) {}
+
+    public function authorize(AccessRequest $request): AccessDecision
+    {
+        return $this->records->authorize($request);
+    }
+
+    public function authorizeAnchor(TokenAnchorAccessRequest $request): bool
+    {
+        return match ($request->operation) {
+            TokenAnchorOperation::Create, TokenAnchorOperation::Revoke => $request->context->subjectId === 'manager',
+            TokenAnchorOperation::Add => $request->context->subjectId === 'writer' && $request->schema === 'contract',
+        };
+    }
+};
+
+$anchors = new TokenAnchorManager($store, $policy, $keys);
+$vault = new Vault($store, $schema, $policy, $keys);
+$manager = new AccessContext('manager');
+$anchor = $anchors->create($manager);
+$token = $vault->issueWithAnchor(new AccessContext('writer'), $anchor, [
+    'supplier' => 'Example Ltd.', 'reference' => 'CTR-2026-5678', 'price' => null,
+]);
+$anchors->revoke($manager, $anchor);
+```
+
+アンカーの失効は取り消せません。再実行時も認可を確認し、最初の失効日時を保持します。SQLite で他の書き込みと競合するなどして `revoke()` が例外を返した場合、業務側では失効完了と扱わず、一時的な競合であれば同じアンカーで再実行してください。
+
+アンカーが失効済み、または見つからない場合、そのアンカーへの新規発行と紐づくトークンの参照は失敗します。`resolveMany()` は該当トークンが1件でもあれば全体が失敗し、検索では該当レコードを除外します。取得済みの `Record` は取得時の開示権限を維持します。
+
+失効後も暗号化された本体、索引、個々のトークンの状態はそのまま残ります。個別の認可を受けて `Vault::revoke()` や `Vault::erase()` を実行できるよう、トークンを保持してください。自動での一括消去や鍵の破棄は行いません。
 
 ## VaultSearch で条件からレコードを探す
 
@@ -167,10 +216,10 @@ VaultDTO はドメインモデルの一部として保持したり、開示さ�
 
 PDO ストアはスキーマごとに `<スキーマ名>_vault` という本体テーブルを使います。マイグレーション 001 は共通テーブルとサンプル用の本体テーブルを作成します。デモでは本体テーブルを `contract_vault` に変更しています。スキーマを追加するときは、対応する本体テーブルだけを作成します。
 
-| ストレージ | マイグレーション例 | ブラインドインデックス（任意） |
-|---|---|---|
-| SQLite | [001_address.sql](example/migrations/001_address.sql) | [002_blind_indexes.sql](example/migrations/002_blind_indexes.sql) |
-| MySQL（`pdo_mysql`） | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) |
+| ストレージ | マイグレーション例 | ブラインドインデックス（任意） | アンカー（任意） |
+|---|---|---|---|
+| SQLite | [001_address.sql](example/migrations/001_address.sql) | [002_blind_indexes.sql](example/migrations/002_blind_indexes.sql) | [003_token_anchors.sql](example/migrations/003_token_anchors.sql) |
+| MySQL（`pdo_mysql`） | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) | [003_token_anchors.sql](example/migrations/mysql/003_token_anchors.sql) |
 
 - 例外モードの専用 PDO 接続を使用します。`PDO::ATTR_STRINGIFY_FETCHES` は無効、`PDO::ATTR_ORACLE_NULLS` は `PDO::NULL_NATURAL` にし、列名は変換しないか小文字にします。Azukari はストアの生成時と各操作の開始時にこれらの設定を確認します。トランザクションは Azukari が管理します。
 - MySQL では厳格 SQL モードを有効にしてください。Azukari は自動コミットが有効で、列名にテーブル名を付ける `PDO::ATTR_FETCH_TABLE_NAMES` が無効であることも確認します。

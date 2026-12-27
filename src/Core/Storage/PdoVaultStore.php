@@ -13,9 +13,10 @@ use SensitiveParameter;
 use Throwable;
 
 /** @internal Shared record persistence for PDO stores. */
-abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStore
+abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStore, TokenAnchorStore
 {
     use PdoRecordLookup;
+    use PdoTokenAnchors;
 
     protected const int MAX_ENCRYPTION_ATTEMPTS = 16_777_216;
 
@@ -84,19 +85,33 @@ abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStor
                 $this->schema->name,
                 gmdate('Y-m-d\TH:i:s\Z'),
             ]);
-            $statement = $this->pdo->prepare(
-                "INSERT INTO {$this->payloadTable} (vault_id, payload, key_version, format_version)
-                 VALUES (?, ?, ?, ?)",
-            );
-            $statement->bindValue(1, $id);
-            $statement->bindValue(2, $payload['bytes'], PDO::PARAM_LOB);
-            $statement->bindValue(3, $payload['keyVersion']);
-            $statement->bindValue(4, $payload['formatVersion'], PDO::PARAM_INT);
-            $statement->execute();
-            foreach ($tags as $tag) {
-                $this->execute('INSERT INTO vault_blind_indexes (tag, vault_id) VALUES (?, ?)', [$tag, $id]);
-            }
+            $this->insertPayload($id, $payload, $tags);
         });
+    }
+
+    /**
+     * @param array{bytes: string, keyVersion: string, formatVersion: int} $payload
+     * @param list<string> $tags
+     */
+    private function insertPayload(
+        string $id,
+        #[SensitiveParameter]
+        array $payload,
+        #[SensitiveParameter]
+        array $tags,
+    ): void {
+        $statement = $this->pdo->prepare(
+            "INSERT INTO {$this->payloadTable} (vault_id, payload, key_version, format_version)
+             VALUES (?, ?, ?, ?)",
+        );
+        $statement->bindValue(1, $id);
+        $statement->bindValue(2, $payload['bytes'], PDO::PARAM_LOB);
+        $statement->bindValue(3, $payload['keyVersion']);
+        $statement->bindValue(4, $payload['formatVersion'], PDO::PARAM_INT);
+        $statement->execute();
+        foreach ($tags as $tag) {
+            $this->execute('INSERT INTO vault_blind_indexes (tag, vault_id) VALUES (?, ?)', [$tag, $id]);
+        }
     }
 
     public function revoke(string $id): void
