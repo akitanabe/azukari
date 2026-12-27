@@ -7,7 +7,7 @@ use Azukari\Core\Authorization\AccessDecision;
 use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\RecordFragment;
 use Azukari\Core\Token;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
@@ -49,7 +49,7 @@ it('resolves tokens in input order with duplicates and per-record disclosures', 
 
     expect($dataKeyReads)
         ->toBe(0)
-        ->and(array_map(static fn(Record $record): ?string => $record->read('prefecture')->value, $records))
+        ->and(array_map(static fn(RecordFragment $record): ?string => $record->read('prefecture')->value, $records))
         ->toBe(['大阪府', null, '大阪府'])
         ->and($vault->resolveMany($this->admin, []))
         ->toBe([])
@@ -85,7 +85,7 @@ it('resolves records across connections with batch order and field permissions',
 
     expect($otherVault->resolve($this->admin, $tokyo)->read('prefecture')->value)
         ->toBe('東京都')
-        ->and(array_map(static fn(Record $record): ?string => $record->read('prefecture')->value, $records))
+        ->and(array_map(static fn(RecordFragment $record): ?string => $record->read('prefecture')->value, $records))
         ->toBe(['大阪府', '東京都', '大阪府'])
         ->and($operatorRecord->read('prefecture')->disclosure)
         ->toBe(Disclosure::Denied)

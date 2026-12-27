@@ -197,7 +197,7 @@ it('captures referenced grants by value before the first single or batch read', 
 })->group('Azukari.Record.ReaderLifecycle', 'Azukari.Vault.BatchEquivalence');
 
 it('distinguishes missing fields from stored nulls without revealing denied fields', function (): void {
-    $oldSchema = new Schema('address', ['prefecture' => false, 'city' => false, 'street' => false]);
+    $oldSchema = new Schema('address', ['prefecture' => false, 'city' => false, 'street' => false], referenceKey: null);
     $oldVault = new Vault(
         new SqliteVaultStore($this->pdo, $oldSchema),
         $oldSchema,

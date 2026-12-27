@@ -8,11 +8,11 @@ use Azukari\Core\VaultException;
 use SensitiveParameter;
 
 /**
- * A request-scoped encrypted record that retains the authorized field values after the first read.
+ * The confidential fields of a business record, with permissions captured for the current request.
  *
  * @phpstan-import-type EncryptedRecord from VaultRecordReader
  */
-final class Record
+final class RecordFragment
 {
     /**
      * @internal Constructed after Vault has authorized the record.
@@ -29,6 +29,14 @@ final class Record
         #[SensitiveParameter]
         private ?array $disclosed = null,
     ) {}
+
+    /** Returns null only when the schema has no reference key. The field may still be masked or denied. */
+    public function reference(): ?DisclosureValue
+    {
+        $field = $this->reader->referenceKey();
+
+        return $field === null ? null : $this->read($field);
+    }
 
     public function read(string $field): DisclosureValue
     {

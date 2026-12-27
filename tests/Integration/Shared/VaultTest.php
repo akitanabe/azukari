@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\RecordFragment;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\ValueState;
 use Azukari\Core\Token;
@@ -19,7 +19,7 @@ it('returns the issued value to an authorized subject across connections', funct
     expect($this->pdo->query('SELECT id FROM vault_tokens')->fetchColumn())->toMatch('/^[0-9a-f]{32}$/');
     $otherVault = address_vault($this->database->connect());
     $result = $otherVault->resolve($this->admin, new Token($token->value));
-    expect($result)->toBeInstanceOf(Record::class);
+    expect($result)->toBeInstanceOf(RecordFragment::class);
 
     foreach (sample_address() as $field => $value) {
         $resolved = $result->read($field);
@@ -61,7 +61,7 @@ it('issues and resolves records using the configured payload format', function (
 })->group('Azukari.Record.PayloadVersion');
 
 it('rejects a store configured for a different schema', function (): void {
-    $store = vault_store($this->pdo, new Schema('other', ['city' => false]));
+    $store = vault_store($this->pdo, new Schema('other', ['city' => false], referenceKey: null));
 
     expect(fn() => address_vault($this->pdo, store: $store))->toThrow(VaultException::class);
 })->group('Azukari.Vault.IssueConsistency');

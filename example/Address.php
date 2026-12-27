@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Azukari\Example;
 
 use Azukari\Core\Record\DisclosureValue;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\RecordFragment;
 
 /** A request-scoped address whose property reads may throw a VaultException. */
 final class Address
@@ -31,6 +31,6 @@ final class Address
     }
 
     public function __construct(
-        private readonly Record $record,
+        private readonly RecordFragment $record,
     ) {}
 }

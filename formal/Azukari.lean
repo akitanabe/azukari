@@ -10,6 +10,7 @@ import Azukari.Record.Normalize
 import Azukari.Record.PayloadValidation
 import Azukari.Record.PayloadVersion
 import Azukari.Record.ReaderLifecycle
+import Azukari.Record.ReferenceKey
 import Azukari.Record.SchemaSnapshot
 import Azukari.Record.SchemaValidity
 import Azukari.Search.AuthorizedSearch

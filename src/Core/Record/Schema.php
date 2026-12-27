@@ -21,12 +21,14 @@ final readonly class Schema
 
     /**
      * @param non-empty-array<string, bool> $nullable Fields of this schema and whether each may be null.
+     * @param ?string $referenceKey Non-nullable field identifying the business record, or null to omit the reference.
      * @param array<string, Closure(string): string> $masks Trusted transformations configured by the application.
      * @param list<string> $blindIndexes Fields indexed for exact search on newly issued records.
      */
     public function __construct(
         public string $name,
         array $nullable,
+        public ?string $referenceKey,
         array $masks = [],
         array $blindIndexes = [],
     ) {
@@ -34,7 +36,7 @@ final readonly class Schema
         $this->nullable = array_map(static fn($flag) => $flag, $nullable);
         $this->masks = array_map(static fn($mask) => $mask, $masks);
         $this->blindIndexes = array_map(static fn($field) => $field, $blindIndexes);
-        SchemaValidator::validate($name, $this->fields(), $this->blindIndexes);
+        SchemaValidator::validate($name, $this->nullable, $referenceKey, $this->blindIndexes);
     }
 
     /** @return list<string> */

@@ -86,8 +86,8 @@ it('rechecks table-qualified column names even for empty batches and searches wi
 
 it('reserves space for the payload table suffix in MySQL identifiers', function (): void {
     $name = str_repeat('a', times: 58);
-    $schema = new Schema($name, ['city' => false]);
-    $tooLong = new Schema($name . 'a', ['city' => false]);
+    $schema = new Schema($name, ['city' => false], referenceKey: null);
+    $tooLong = new Schema($name . 'a', ['city' => false], referenceKey: null);
 
     expect(vault_store($this->pdo, $schema)->schemaName())
         ->toBe($name)

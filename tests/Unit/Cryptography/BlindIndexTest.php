@@ -11,6 +11,7 @@ it('indexes empty strings but skips null and unconfigured fields', function (): 
     $schema = new Schema(
         'address',
         ['city' => false, 'building' => true, 'street' => false],
+        referenceKey: null,
         blindIndexes: ['building', 'city'],
     );
 

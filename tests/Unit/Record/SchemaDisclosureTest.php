@@ -18,7 +18,12 @@ it('discloses only the permitted value and presence of a field', function (
         $calls[] = $value;
         return '***';
     };
-    $schema = new Schema('address', ['building' => true], $hasMask ? ['building' => $mask] : []);
+    $schema = new Schema(
+        'address',
+        ['building' => true],
+        referenceKey: null,
+        masks: $hasMask ? ['building' => $mask] : [],
+    );
     $permissions = $permission === null ? [] : ['building' => $permission];
     $full = $payload['building'] ?? null;
     $field = $schema->disclose($payload, $permissions)['building'];
