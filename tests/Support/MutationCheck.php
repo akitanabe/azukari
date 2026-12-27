@@ -31,13 +31,12 @@ Facade::instance()->registerSubscriber(new class implements FinishMutationSuiteS
     // Pest IDs include the checkout path. Pin the relative path, operator and actual diff instead.
     // Each entry requires a rationale in docs/testing.md.
     private const array MAY_SKIP = [
-        'Storage/PdoRecordLookup.php:DecrementInteger:e5f973b7799692c6',
-        'Storage/PdoRecordLookup.php:IncrementInteger:b1ee9bef5e789380',
+        'Storage/PdoRecordLookup.php:DecrementInteger:af4a43cf464c9f6b',
+        'Storage/PdoRecordLookup.php:IncrementInteger:707f082984abac57',
         'Storage/PdoRecordLookup.php:DecrementInteger:ea07bfd103f03b81',
         'Storage/PdoRecordLookup.php:IncrementInteger:b36223265f6fa32c',
         'Token.php:RemoveArrayItem:1e0af24ddedea881',
         'Token.php:AlwaysReturnEmptyArray:1e0af24ddedea881',
-        'Vault.php:InstanceOfToTrue:fec82f39128f456d',
     ];
 
     private const array SHOULD = [

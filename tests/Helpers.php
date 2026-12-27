@@ -6,6 +6,8 @@ use Azukari\Core\Authorization\AccessContext;
 use Azukari\Core\Authorization\AccessDecision;
 use Azukari\Core\Authorization\AccessRequest;
 use Azukari\Core\Authorization\Operation;
+use Azukari\Core\Authorization\TokenAnchorAccessRequest;
+use Azukari\Core\Authorization\TokenAnchorAuthorizer;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
@@ -25,6 +27,30 @@ function address_vault(PDO $pdo, ?VaultStore $store = null): Vault
     $schema = AddressVault::schema();
 
     return new Vault($store ?? vault_store($pdo, $schema), $schema, address_authorizer(), address_keys());
+}
+
+function anchored_vault(PDO $pdo, Schema $schema, TokenAnchorAuthorizer $policy): Vault
+{
+    return new Vault(vault_store($pdo, $schema), $schema, combined_authorizer($policy), address_keys());
+}
+
+function combined_authorizer(TokenAnchorAuthorizer $policy): VaultAuthorizer&TokenAnchorAuthorizer
+{
+    return new class($policy) implements VaultAuthorizer, TokenAnchorAuthorizer {
+        public function __construct(
+            private TokenAnchorAuthorizer $policy,
+        ) {}
+
+        public function authorize(AccessRequest $request): AccessDecision
+        {
+            return address_authorizer()->authorize($request);
+        }
+
+        public function authorizeAnchor(TokenAnchorAccessRequest $request): bool
+        {
+            return $this->policy->authorizeAnchor($request);
+        }
+    };
 }
 
 function address_authorizer(): VaultAuthorizer

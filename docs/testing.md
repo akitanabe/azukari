@@ -40,14 +40,13 @@ Xdebug cannot associate constant declarations with individual tests. For the fol
 
 ## Reviewed mutations
 
-Only the following seven mutations qualify as May Skip. Paths are relative to `src/Core/`. The check matches each entry by relative path, operator and hash of the Pest diff. A changed diff or an entry that no longer survives fails the check and requires review.
+Only the following six mutations qualify as May Skip. Paths are relative to `src/Core/`. The check matches each entry by relative path, operator and hash of the Pest diff. A changed diff or an entry that no longer survives fails the check and requires review.
 
 | Location | Mutation | Count | Rationale |
 | --- | --- | ---: | --- |
 | `Storage/PdoRecordLookup.php` chunk size | 500 to 499 or 501 | 2 | Both fit SQLite's older 999-parameter limit including two fixed parameters. The contract covers results and order and allows tuning the chunk size. |
 | Same file, `array_fill` starting index | 0 to −1 or 1 | 2 | `implode` ignores keys, preserving the number and order of SQL placeholders. |
 | `Token.php` debug output | `RemoveArrayItem`, `AlwaysReturnEmptyArray` | 2 | An empty array keeps the token secret. The contract leaves the redaction label unspecified. |
-| `Vault.php` issuance | Replace the `BlindIndexStore` check with true | 1 | The constructor validates the store and index keys together. A non-null read-only index key provider guarantees a compatible store. Constructor validation remains Must. |
 
 Three Should mutations replace batch lookup with individual reads, omit hash deduplication or remove the generic exception message. Tests detect all three. Passing nonconsecutive keys to the batch store violates its list contract and remains Must.
 

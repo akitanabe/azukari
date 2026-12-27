@@ -129,10 +129,59 @@ Each field returns a [DisclosureValue](src/Core/Record/DisclosureValue.php). Che
 | Method | Behavior |
 |---|---|
 | `issue()` | Stores an immutable encrypted record with any configured index entries and returns its token. |
+| `issueWithAnchor()` | Issues a token permanently bound to one active `TokenAnchor`. Failure never creates a standalone token. |
 | `resolve()` | Looks up a token, checks access and returns a `Record`. |
 | `resolveMany()` | Preserves input order and duplicates. A missing, revoked or denied record fails the entire call. |
 | `revoke()` | Prevents future resolution and search without deleting the record. |
 | `erase()` | Removes the token, payload and index entries from the active database, including for a revoked record. |
+
+### Revoking access across records with TokenAnchor
+
+A [TokenAnchor](src/Core/TokenAnchor.php) lets you stop access to multiple records at once. Share anchors across schemas only within one administrative domain using the same database, token key and key version. An anchor holds no payload and cannot be nested. Only new tokens can be bound.
+
+Apply migration 003 after 001 and **upgrade every reader, including search and custom stores, before issuing bound tokens**. Older readers ignore anchor revocation. Existing tokens remain standalone. Databases that only use standalone tokens can skip 003.
+
+To issue a bound token, use a [TokenAnchorStore](src/Core/Storage/TokenAnchorStore.php) and a policy implementing both `VaultAuthorizer` and [TokenAnchorAuthorizer](src/Core/Authorization/TokenAnchorAuthorizer.php). The same caller needs `Issue` for the schema and `Add` for the anchor and schema. Anchor permissions grant no record access.
+
+Append this example to the SQLite demo. Here the manager controls every anchor and the writer can attach contracts to any anchor. To restrict access to particular anchors, check `$request->anchorId` for `Add` and `Revoke`.
+
+```php
+use Azukari\Core\Authorization\{TokenAnchorAccessRequest, TokenAnchorAuthorizer, TokenAnchorOperation};
+use Azukari\Core\TokenAnchorManager;
+
+$pdo->exec(file_get_contents(__DIR__ . '/example/migrations/003_token_anchors.sql'));
+$policy = new class($authorizer) implements VaultAuthorizer, TokenAnchorAuthorizer {
+    public function __construct(private VaultAuthorizer $records) {}
+
+    public function authorize(AccessRequest $request): AccessDecision
+    {
+        return $this->records->authorize($request);
+    }
+
+    public function authorizeAnchor(TokenAnchorAccessRequest $request): bool
+    {
+        return match ($request->operation) {
+            TokenAnchorOperation::Create, TokenAnchorOperation::Revoke => $request->context->subjectId === 'manager',
+            TokenAnchorOperation::Add => $request->context->subjectId === 'writer' && $request->schema === 'contract',
+        };
+    }
+};
+
+$anchors = new TokenAnchorManager($store, $policy, $keys);
+$vault = new Vault($store, $schema, $policy, $keys);
+$manager = new AccessContext('manager');
+$anchor = $anchors->create($manager);
+$token = $vault->issueWithAnchor(new AccessContext('writer'), $anchor, [
+    'supplier' => 'Example Ltd.', 'reference' => 'CTR-2026-5678', 'price' => null,
+]);
+$anchors->revoke($manager, $anchor);
+```
+
+Revocation is permanent. Each retry checks permission and keeps the first revocation time. Mark revocation complete only when `revoke()` succeeds. If a transient write conflict occurs, for example with another SQLite writer, retry with the same anchor.
+
+If an anchor is revoked or missing, new issuance under it and resolution of its tokens fail. A single affected token fails the entire `resolveMany()` call. Searches omit those records. Previously returned `Record` objects keep their permissions.
+
+Revocation leaves ciphertext, indexes and individual token states intact. Keep the tokens for individually authorized `Vault::revoke()` or `Vault::erase()` calls, which remain available after anchor revocation. There is no automatic bulk erasure or key destruction.
 
 ## Finding records through VaultSearch
 
@@ -167,10 +216,10 @@ Keep resolved records and their wrappers within the current request or job. A pr
 
 The PDO stores use a payload table named `<schema>_vault` for each schema. Migration 001 creates the shared tables and one sample payload table. The demo renames that table to `contract_vault`. For additional schemas, create only their payload tables.
 
-| Backend | Sample migration | Optional blind indexes |
-|---|---|---|
-| SQLite | [001_address.sql](example/migrations/001_address.sql) | [002_blind_indexes.sql](example/migrations/002_blind_indexes.sql) |
-| MySQL (`pdo_mysql`) | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) |
+| Backend | Sample migration | Optional blind indexes | Optional anchors |
+|---|---|---|---|
+| SQLite | [001_address.sql](example/migrations/001_address.sql) | [002_blind_indexes.sql](example/migrations/002_blind_indexes.sql) | [003_token_anchors.sql](example/migrations/003_token_anchors.sql) |
+| MySQL (`pdo_mysql`) | [001_address.sql](example/migrations/mysql/001_address.sql) | [002_blind_indexes.sql](example/migrations/mysql/002_blind_indexes.sql) | [003_token_anchors.sql](example/migrations/mysql/003_token_anchors.sql) |
 
 - Use a dedicated PDO connection in exception mode. Keep `PDO::ATTR_STRINGIFY_FETCHES` off, use `PDO::NULL_NATURAL` for `PDO::ATTR_ORACLE_NULLS`, and keep column names natural or lowercase. Azukari checks these settings at store construction and on entry to vault operations. Azukari manages its own transactions.
 - For MySQL, enable strict SQL mode. Azukari also checks that autocommit is on and `PDO::ATTR_FETCH_TABLE_NAMES` is off so that result columns have no table prefix.

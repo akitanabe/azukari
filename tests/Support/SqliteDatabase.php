@@ -24,6 +24,16 @@ final class SqliteDatabase
         $pdo->exec(file_get_contents(__DIR__ . '/../../example/migrations/001_address.sql'));
     }
 
+    public function migrateAnchors(PDO $pdo): void
+    {
+        $pdo->exec(file_get_contents(__DIR__ . '/../../example/migrations/003_token_anchors.sql'));
+    }
+
+    public function migrateContact(PDO $pdo): void
+    {
+        $pdo->exec('CREATE TABLE contact_vault AS SELECT * FROM address_vault WHERE 0');
+    }
+
     public function migrateIndexes(PDO $pdo): void
     {
         $pdo->exec(file_get_contents(__DIR__ . '/../../example/migrations/002_blind_indexes.sql'));

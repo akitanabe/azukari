@@ -34,6 +34,8 @@ Use PHP 8.5 or later with Composer, OpenSSL, PDO, and PDO SQLite. The dev contai
 
 Use four spaces, `declare(strict_types=1);`, and filenames that match their PascalCase class names. Use camelCase for methods and properties. Keep deterministic calculations separate from side effects such as database writes, randomness, and time. Document public contracts and caller obligations.
 
+Use comments to explain why a plausible alternative would fail or which guarantee it would weaken. Keep the explanation brief. Omit or remove comments that merely restate the code. Preserve PHPDoc type information, public API contracts, and assumptions needed to interpret proofs.
+
 ## Testing
 
 Use Pest with behavior-focused `it('...')` descriptions in `*Test.php` files. For behavior changes, start with a failing test, make it pass, then refactor. Cover observable results through public APIs, including authorization and field disclosure when affected.

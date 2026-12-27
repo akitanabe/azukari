@@ -6,6 +6,7 @@ namespace Azukari\Core\Storage;
 
 use Azukari\Core\VaultException;
 use PDO;
+use PDOException;
 use SensitiveParameter;
 
 /**
@@ -21,6 +22,7 @@ trait PdoRecordLookup
 
     public function findRecords(#[SensitiveParameter] array $tokenHashes, string $version): array
     {
+        $tokens = $this->tokenSource();
         $records = [];
         // Keep lookups within SQLite's older 999-parameter default, including the version and schema.
         foreach (array_chunk($tokenHashes, length: 500) as $hashes) {
@@ -30,7 +32,7 @@ trait PdoRecordLookup
             $parameters[] = $this->schema->name;
             $statement = $this->execute("SELECT t.token_hash AS token_hash, t.id AS id, t.revoked_at AS revoked_at,
                         p.payload AS payload, p.key_version AS key_version, p.format_version AS format_version
-                 FROM vault_tokens AS t JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
+                 FROM {$tokens} AS t JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
                  WHERE t.token_hash IN ({$placeholders}) AND t.token_key_version = ? AND t.schema_name = ?", $parameters);
             while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
                 if (!is_string($row['token_hash'])) {
@@ -45,11 +47,12 @@ trait PdoRecordLookup
 
     public function candidates(#[SensitiveParameter] string $tag): iterable
     {
+        $tokens = $this->tokenSource();
         $statement = $this->execute(
             "SELECT t.id AS id, t.revoked_at AS revoked_at, p.payload AS payload,
                     p.key_version AS key_version, p.format_version AS format_version
              FROM vault_blind_indexes AS i
-             JOIN vault_tokens AS t ON t.id = i.vault_id
+             JOIN {$tokens} AS t ON t.id = i.vault_id
              JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
              WHERE i.tag = ? AND t.schema_name = ? AND t.revoked_at IS NULL ORDER BY t.id",
             [$tag, $this->schema->name],
@@ -62,6 +65,39 @@ trait PdoRecordLookup
         }
 
         yield from $candidates;
+    }
+
+    private function tokenSource(): string
+    {
+        // Treating a missing anchor table as a pre-003 schema would bypass revocation.
+        if (!$this->hasAnchorColumn()) {
+            return 'vault_tokens';
+        }
+
+        // A dangling reference also yields NULL for a.revoked_at, so COALESCE alone would admit it.
+        return '(SELECT v.id, v.token_hash, v.token_key_version, v.schema_name,
+                        COALESCE(v.revoked_at, a.revoked_at) AS revoked_at
+                 FROM vault_tokens v LEFT JOIN vault_token_anchors a ON a.id = v.anchor_id
+                 WHERE v.anchor_id IS NULL OR a.id IS NOT NULL)';
+    }
+
+    private function hasAnchorColumn(): bool
+    {
+        if ($this->driver === 'sqlite') {
+            $query = "SELECT name FROM pragma_table_info('vault_tokens') WHERE name = 'anchor_id' COLLATE NOCASE";
+            return $this->execute($query, [])->fetchColumn() !== false;
+        }
+
+        // SHOW COLUMNS would also hide a column the reader lacks permission to access.
+        try {
+            $this->execute('SELECT anchor_id FROM vault_tokens LIMIT 0', []);
+            return true;
+        } catch (PDOException $failure) {
+            if ($failure->getCode() !== '42S22') {
+                throw $failure;
+            }
+            return false;
+        }
     }
 
     /**
