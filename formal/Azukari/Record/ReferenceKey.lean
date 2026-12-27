@@ -91,7 +91,7 @@ theorem reference_disclosure (r : Reader ι) (known : field ∈ r.fields)
   simp [reference_read, (first_read ..).1, cached, expected, known]
 
 /-- A later snapshot can bar the token through either revocation path.
-    A held fragment still needs usable keys and masks for its first read. -/
+    A held record still needs usable keys and masks for its first read. -/
 theorem after_revocation (ctx : Lookup) (req next : ReadRequest String)
     (same : next.token = req.token) (links : String → Option String)
     (before after : Anchors) (old current : History.State)

@@ -2,7 +2,7 @@
 
 [English](README.md) · 日本語
 
-Azukari は、**機密情報**を業務データと分けて保管し、項目ごとに開示範囲を制御する PHP ライブラリです。業務レコードから分けて暗号化した項目群を `RecordFragment` と呼びます。業務 DB からはトークンで機密情報を参照し、Vault の検索結果からは開示が許可された識別子で業務レコードを取得できます。
+Azukari は、**機密情報**を業務データと分けて保管し、項目ごとに開示範囲を制御する PHP ライブラリです。`ProtectedRecord` は暗号化した項目を、認可ポリシーに従って開示します。業務 DB からはトークンで機密情報を参照し、Vault の検索結果からは開示が許可された識別子で業務レコードを取得できます。
 
 契約条件、社内の財務情報、個人情報など、扱うデータに応じてスキーマと認可ポリシーを定義できます。Azukari はレコードごとに暗号化して保存し、参照する人やサービスに応じて、各項目を全開示・マスク・非開示のいずれかで返します。
 
@@ -11,9 +11,9 @@ Azukari は、**機密情報**を業務データと分けて保管し、項目�
 | 構成要素 | 責務 |
 |---|---|
 | [Vault](src/Core/Vault.php) | トークンの発行・参照・失効・消去を担う。発行時には、設定された検索索引をレコードと一緒に保存する。 |
-| [VaultSearch](src/Core/VaultSearch.php) | 索引を設定した項目の検索条件からレコードを見つける。検索権限を確認して候補を照合し、参照が許可された結果を `RecordFragment` で返す。 |
+| [VaultSearch](src/Core/VaultSearch.php) | 索引を設定した項目の検索条件からレコードを見つける。検索権限を確認して候補を照合し、参照が許可された結果を `ProtectedRecord` で返す。 |
 | TypedVault | リクエストの `AccessContext` を束縛し、`resolve()` や `findByPostalCode()` といった業務向けの操作を提供する。 |
-| VaultDTO | `RecordFragment` の項目を業務上の名前で公開し、`DisclosureValue` を通じて値と開示状態を伝える。 |
+| VaultDTO | `ProtectedRecord` の項目を業務上の名前で公開し、`DisclosureValue` を通じて値と開示状態を伝える。 |
 
 ライブラリは汎用 API として `Vault` と `VaultSearch` を提供します。TypedVault と VaultDTO はアプリケーション側で定義します。
 
@@ -117,7 +117,7 @@ $vault = new Vault($store, $schema, $authorizer, $keys);
 
 ### 3. トークンを発行し、開示が許可された項目を読む
 
-[Vault](src/Core/Vault.php) はレコードを暗号化して保存し、トークンを返します。`resolve()` はトークンと参照権限を確認して [RecordFragment](src/Core/Record/RecordFragment.php) を返します。最初の項目を読むときにレコードを復号して開示ルールを適用し、以降は開示済みの値を再利用します。
+[Vault](src/Core/Vault.php) はレコードを暗号化して保存し、トークンを返します。`resolve()` はトークンと参照権限を確認して [ProtectedRecord](src/Core/Record/ProtectedRecord.php) を返します。最初の項目を読むときにレコードを復号して開示ルールを適用し、以降は開示済みの値を再利用します。
 
 ```php
 $token = $vault->issue(new AccessContext('writer'), [
@@ -126,10 +126,10 @@ $token = $vault->issue(new AccessContext('writer'), [
     'price' => '500000',
 ]);
 
-$fragment = $vault->resolve($support, $token);
-echo $fragment->read('supplier')->value, PHP_EOL;          // Example Ltd.
-echo $fragment->reference()?->value, PHP_EOL;             // ****1234
-echo $fragment->read('price')->disclosure->name, PHP_EOL;  // Denied
+$record = $vault->resolve($support, $token);
+echo $record->read('supplier')->value, PHP_EOL;          // Example Ltd.
+echo $record->reference()?->value, PHP_EOL;             // ****1234
+echo $record->read('price')->disclosure->name, PHP_EOL;  // Denied
 ```
 
 この例では `$schema->referenceKey` に項目名 `contract_no` が入ります。`reference()` は `read('contract_no')` と同じ [DisclosureValue](src/Core/Record/DisclosureValue.php) を返し、マスクや非開示も同じように適用します。`reference()` 自体が `null` を返すのは `referenceKey: null` の場合だけです。
@@ -142,8 +142,8 @@ echo $fragment->read('price')->disclosure->name, PHP_EOL;  // Denied
 |---|---|
 | `issue()` | 発行後に内容を変更できないレコードを暗号化して保存し、トークンを返す。索引が設定されていれば同時に保存する。 |
 | `issueWithAnchor()` | 有効な `TokenAnchor` 1つに紐づけてトークンを発行する。発行後の紐づけ変更や、失敗時の単独発行への切り替えは行わない。 |
-| `resolve()` | トークンでレコードを特定し、参照権限を確認して `RecordFragment` を返す。 |
-| `resolveMany()` | 入力順と重複を維持して `RecordFragment` のリストを返す。存在しない、失効済み、または参照を拒否されたレコードが1件でもあれば呼び出し全体が失敗する。 |
+| `resolve()` | トークンでレコードを特定し、参照権限を確認して `ProtectedRecord` を返す。 |
+| `resolveMany()` | 入力順と重複を維持して `ProtectedRecord` のリストを返す。存在しない、失効済み、または参照を拒否されたレコードが1件でもあれば呼び出し全体が失敗する。 |
 | `revoke()` | レコードを残したまま、以降の参照と検索の対象から外す。 |
 | `erase()` | 稼働中の DB からトークン、暗号化された本体、索引を消去する。失効済みのレコードも消去できる。 |
 
@@ -191,17 +191,17 @@ $anchors->revoke($manager, $anchor);
 
 アンカーの失効は取り消せません。再実行時も認可を確認し、最初の失効日時を保持します。SQLite で他の書き込みと競合するなどして `revoke()` が例外を返した場合、業務側では失効完了と扱わず、一時的な競合であれば同じアンカーで再実行してください。
 
-アンカーが失効済み、または見つからない場合、そのアンカーへの新規発行と紐づくトークンの参照は失敗します。`resolveMany()` は該当トークンが1件でもあれば全体が失敗し、検索では該当レコードを除外します。取得済みの `RecordFragment` は取得時の開示権限を維持します。
+アンカーが失効済み、または見つからない場合、そのアンカーへの新規発行と紐づくトークンの参照は失敗します。`resolveMany()` は該当トークンが1件でもあれば全体が失敗し、検索では該当レコードを除外します。取得済みの `ProtectedRecord` は取得時の開示権限を維持します。
 
 失効後も暗号化された本体、索引、個々のトークンの状態はそのまま残ります。個別の認可を受けて `Vault::revoke()` や `Vault::erase()` を実行できるよう、トークンを保持してください。自動での一括消去や鍵の破棄は行いません。
 
 ## VaultSearch で条件からレコードを探す
 
-`VaultSearch::searchExact()` は、ブラインドインデックスを設定した文字列項目を完全一致で検索し、参照が許可された一致結果を `RecordFragment` のリストで返します。
+`VaultSearch::searchExact()` は、ブラインドインデックスを設定した文字列項目を完全一致で検索し、参照が許可された一致結果を `ProtectedRecord` のリストで返します。
 
 参照キーに索引は自動で付きません。デモのように取引先名で検索するには、追加のマイグレーション 002 を適用します。すべての書き込み元で [Schema](src/Core/Record/Schema.php) のコンストラクターに `blindIndexes: ['supplier']` を指定し、[BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) から検索専用の同じ32バイト鍵を供給します。
 
-次のコードを SQLite のデモに追加すると、取引先名で検索して契約の状態を確認できます。契約番号が全開示で値がある場合だけ、業務 DB に問い合わせます。業務 DB 側でも利用者がその契約を参照できるか確認します。複数の `RecordFragment` が同じ参照キーの値を持てるため、一意性と参照整合性はアプリケーション側で管理します。
+次のコードを SQLite のデモに追加すると、取引先名で検索して契約の状態を確認できます。契約番号が全開示で値がある場合だけ、業務 DB に問い合わせます。業務 DB 側でも利用者がその契約を参照できるか確認します。複数の `ProtectedRecord` が同じ参照キーの値を持てるため、一意性と参照整合性はアプリケーション側で管理します。
 
 ```php
 $business = new PDO('sqlite::memory:');
@@ -211,8 +211,8 @@ $find = $business->prepare('SELECT status FROM contracts WHERE number = ? AND ow
 
 $billing = new AccessContext('billing');
 $search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
-foreach ($search->searchExact($billing, 'supplier', 'Example Ltd.') as $fragment) {
-    $reference = $fragment->reference();
+foreach ($search->searchExact($billing, 'supplier', 'Example Ltd.') as $record) {
+    $reference = $record->reference();
     if ($reference?->disclosure === Disclosure::Full && $reference->value !== null) {
         $find->execute([$reference->value, $billing->subjectId]);
         if (($status = $find->fetchColumn()) !== false) {
@@ -230,21 +230,21 @@ PDO ストアは候補ごとの認可を始める前に、暗号化された候�
 
 ## TypedVault と VaultDTO を業務モデルに組み込む
 
-住所の例では、TypedVault にあたる [AddressVault](example/AddressVault.php) が、生成時にリクエストの `AccessContext` を受け取ります。呼び出し側が `resolve($token)` を呼ぶと、`AddressVault` は保持しているコンテキストを `Vault::resolve()` に渡し、結果の `RecordFragment` を VaultDTO にあたる [Address](example/Address.php) で包んで返します。`Address` の `postalCode` プロパティは、`RecordFragment` の `postal_code` を読み、`DisclosureValue` を返します。
+住所の例では、TypedVault にあたる [AddressVault](example/AddressVault.php) が、生成時にリクエストの `AccessContext` を受け取ります。呼び出し側が `resolve($token)` を呼ぶと、`AddressVault` は保持しているコンテキストを `Vault::resolve()` に渡し、結果の `ProtectedRecord` を VaultDTO にあたる [Address](example/Address.php) で包んで返します。`Address` の `postalCode` プロパティは、`ProtectedRecord` の `postal_code` を読み、`DisclosureValue` を返します。
 
-郵便番号検索を組み込む場合は、TypedVault に `findByPostalCode()` を定義します。保持しているコンテキストと郵便番号を `VaultSearch::searchExact()` に渡し、結果の各 `RecordFragment` を `Address` に変換します。
+郵便番号検索を組み込む場合は、TypedVault に `findByPostalCode()` を定義します。保持しているコンテキストと郵便番号を `VaultSearch::searchExact()` に渡し、結果の各 `ProtectedRecord` を `Address` に変換します。
 
 VaultDTO はドメインモデルの一部として保持したり、開示された項目を独自の Value Object に変換するために使ったりできます。TypedVault と VaultDTO に共通の基底クラスは不要です。
 
 取得したレコードとそれを保持するオブジェクトは、そのリクエストやジョブの中で使います。プロパティの読み出し時に復号が失敗すると、`VaultException` が発生することがあります。
 
-## RecordFragment への移行
+## ProtectedRecord への移行
 
-**破壊的変更が2点あります。** `resolve()`、`resolveMany()`、`searchExact()` の戻り値に合わせて、インポートと型宣言を `RecordFragment` に変更してください。`Schema` には必須の第3引数 `referenceKey` が加わります。位置引数を使う場合は `masks` と `blindIndexes` の前に挿入します。
+**破壊的変更が2点あります。** `resolve()`、`resolveMany()`、`searchExact()` の戻り値に合わせて、インポートと型宣言を `ProtectedRecord` に変更してください。`Schema` には必須の第3引数 `referenceKey` が加わります。位置引数を使う場合は `masks` と `blindIndexes` の前に挿入します。
 
 ```diff
 -use Azukari\Core\Record\Record;
-+use Azukari\Core\Record\RecordFragment;
++use Azukari\Core\Record\ProtectedRecord;
 
 -$schema = new Schema('member', ['phone' => false], blindIndexes: ['phone']);
 +$schema = new Schema('member', ['phone' => false], referenceKey: null, blindIndexes: ['phone']);

@@ -2,7 +2,7 @@
 
 English · [日本語](README.ja.md)
 
-Azukari is a PHP library for storing **confidential data** separately from business records and controlling access to individual fields. The encrypted fields of a business record form a `RecordFragment`. Your application uses a token to retrieve the fragment. To look up the business record after a search, it can read an authorized identifier from the fragment.
+Azukari is a PHP library for storing **confidential data** separately from business records and controlling access to individual fields. A `ProtectedRecord` exposes encrypted fields according to the access policy. Your application uses a token to retrieve the protected record. To look up the business record after a search, it can read an authorized identifier from the protected record.
 
 You define the schema and access policy for each kind of data, such as contract terms, internal financial figures or personal information. Azukari encrypts each record and applies your policy when a caller reads it. A field can be disclosed in full, masked or withheld.
 
@@ -11,9 +11,9 @@ You define the schema and access policy for each kind of data, such as contract 
 | Component | Responsibility |
 |---|---|
 | [Vault](src/Core/Vault.php) | Issues, resolves, revokes and erases records through tokens. At issuance, it stores any configured search index entries with the record. |
-| [VaultSearch](src/Core/VaultSearch.php) | Finds records by an indexed field. It checks search permission, verifies candidates and returns authorized `RecordFragment` objects. |
+| [VaultSearch](src/Core/VaultSearch.php) | Finds records by an indexed field. It checks search permission, verifies candidates and returns authorized `ProtectedRecord` objects. |
 | TypedVault | Binds the request's `AccessContext` and exposes domain operations such as `resolve()` and `findByPostalCode()`. |
-| VaultDTO | Exposes `RecordFragment` fields under domain names and returns their values and disclosure states through `DisclosureValue`. |
+| VaultDTO | Exposes `ProtectedRecord` fields under domain names and returns their values and disclosure states through `DisclosureValue`. |
 
 The library provides `Vault` and `VaultSearch` as general-purpose APIs. Your application defines its own TypedVault and VaultDTO.
 
@@ -117,7 +117,7 @@ $vault = new Vault($store, $schema, $authorizer, $keys);
 
 ### 3. Issue a token and read the permitted fields
 
-[Vault](src/Core/Vault.php) encrypts the record and returns a token. Resolving the token checks access and returns a [RecordFragment](src/Core/Record/RecordFragment.php). The first field read decrypts the payload and applies the disclosure rules. Later reads reuse the disclosed values.
+[Vault](src/Core/Vault.php) encrypts the record and returns a token. Resolving the token checks access and returns a [ProtectedRecord](src/Core/Record/ProtectedRecord.php). The first field read decrypts the payload and applies the disclosure rules. Later reads reuse the disclosed values.
 
 ```php
 $token = $vault->issue(new AccessContext('writer'), [
@@ -126,10 +126,10 @@ $token = $vault->issue(new AccessContext('writer'), [
     'price' => '500000',
 ]);
 
-$fragment = $vault->resolve($support, $token);
-echo $fragment->read('supplier')->value, PHP_EOL;          // Example Ltd.
-echo $fragment->reference()?->value, PHP_EOL;             // ****1234
-echo $fragment->read('price')->disclosure->name, PHP_EOL;  // Denied
+$record = $vault->resolve($support, $token);
+echo $record->read('supplier')->value, PHP_EOL;          // Example Ltd.
+echo $record->reference()?->value, PHP_EOL;             // ****1234
+echo $record->read('price')->disclosure->name, PHP_EOL;  // Denied
 ```
 
 Here `$schema->referenceKey` holds the field name `contract_no`. Calling `reference()` returns the same [DisclosureValue](src/Core/Record/DisclosureValue.php) as `read('contract_no')`, including masked or denied results. Only a schema with `referenceKey: null` makes `reference()` return `null`.
@@ -142,8 +142,8 @@ Check `disclosure` and `state` before interpreting a null `value`. A field can b
 |---|---|
 | `issue()` | Stores an immutable encrypted record with any configured index entries and returns its token. |
 | `issueWithAnchor()` | Issues a token permanently bound to one active `TokenAnchor`. Failure never creates a standalone token. |
-| `resolve()` | Looks up a token, checks access and returns a `RecordFragment`. |
-| `resolveMany()` | Returns a list of `RecordFragment` objects in input order, preserving duplicates. A missing, revoked or denied record fails the entire call. |
+| `resolve()` | Looks up a token, checks access and returns a `ProtectedRecord`. |
+| `resolveMany()` | Returns a list of `ProtectedRecord` objects in input order, preserving duplicates. A missing, revoked or denied record fails the entire call. |
 | `revoke()` | Prevents future resolution and search without deleting the record. |
 | `erase()` | Removes the token, payload and index entries from the active database, including for a revoked record. |
 
@@ -191,17 +191,17 @@ $anchors->revoke($manager, $anchor);
 
 Revocation is permanent. Each retry checks permission and keeps the first revocation time. Mark revocation complete only when `revoke()` succeeds. If a transient write conflict occurs, for example with another SQLite writer, retry with the same anchor.
 
-If an anchor is revoked or missing, new issuance under it and resolution of its tokens fail. A single affected token fails the entire `resolveMany()` call. Searches omit those records. Previously returned `RecordFragment` objects keep their permissions.
+If an anchor is revoked or missing, new issuance under it and resolution of its tokens fail. A single affected token fails the entire `resolveMany()` call. Searches omit those records. Previously returned `ProtectedRecord` objects keep their permissions.
 
 Revocation leaves ciphertext, indexes and individual token states intact. Keep the tokens for individually authorized `Vault::revoke()` or `Vault::erase()` calls, which remain available after anchor revocation. There is no automatic bulk erasure or key destruction.
 
 ## Finding records through VaultSearch
 
-`VaultSearch::searchExact()` finds exact matches on a string field configured with a blind index and returns a list of authorized `RecordFragment` objects.
+`VaultSearch::searchExact()` finds exact matches on a string field configured with a blind index and returns a list of authorized `ProtectedRecord` objects.
 
 A reference key has no automatic index. To enable supplier search as in the demo, apply migration 002, add `blindIndexes: ['supplier']` to the [Schema](src/Core/Record/Schema.php) constructor on every writer, and supply a [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) with a separate, stable 32-byte key.
 
-Append this block to the SQLite demo to look up a contract by supplier. The application uses the contract number only when it is fully disclosed and present. The business database checks ownership separately. Multiple fragments may share a reference, so the application manages uniqueness and referential integrity.
+Append this block to the SQLite demo to look up a contract by supplier. The application uses the contract number only when it is fully disclosed and present. The business database checks ownership separately. Multiple protected records may share a reference, so the application manages uniqueness and referential integrity.
 
 ```php
 $business = new PDO('sqlite::memory:');
@@ -211,8 +211,8 @@ $find = $business->prepare('SELECT status FROM contracts WHERE number = ? AND ow
 
 $billing = new AccessContext('billing');
 $search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
-foreach ($search->searchExact($billing, 'supplier', 'Example Ltd.') as $fragment) {
-    $reference = $fragment->reference();
+foreach ($search->searchExact($billing, 'supplier', 'Example Ltd.') as $record) {
+    $reference = $record->reference();
     if ($reference?->disclosure === Disclosure::Full && $reference->value !== null) {
         $find->execute([$reference->value, $billing->subjectId]);
         if (($status = $find->fetchColumn()) !== false) {
@@ -230,21 +230,21 @@ Equal values in the same indexed field produce equal tags, revealing their frequ
 
 ## Using TypedVault and VaultDTO in your domain
 
-The address example uses [AddressVault](example/AddressVault.php) as its TypedVault. It takes the request's `AccessContext` at creation. When the caller invokes `resolve($token)`, it passes the bound context to `Vault::resolve()` and wraps the resulting `RecordFragment` in an [Address](example/Address.php) VaultDTO. The `Address` property `postalCode` reads `postal_code` from the record and returns its `DisclosureValue`.
+The address example uses [AddressVault](example/AddressVault.php) as its TypedVault. It takes the request's `AccessContext` at creation. When the caller invokes `resolve($token)`, it passes the bound context to `Vault::resolve()` and wraps the resulting `ProtectedRecord` in an [Address](example/Address.php) VaultDTO. The `Address` property `postalCode` reads `postal_code` from the record and returns its `DisclosureValue`.
 
-To add postal code search, define `findByPostalCode()` on your TypedVault. Pass its bound context and the postal code to `VaultSearch::searchExact()`, then wrap each returned `RecordFragment` in an `Address`.
+To add postal code search, define `findByPostalCode()` on your TypedVault. Pass its bound context and the postal code to `VaultSearch::searchExact()`, then wrap each returned `ProtectedRecord` in an `Address`.
 
 You can use a VaultDTO as part of a domain model or map its disclosed fields to your own value object. TypedVault and VaultDTO require no common base class.
 
 Keep resolved records and their wrappers within the current request or job. A property read can throw `VaultException` if decryption fails.
 
-## Migrating to RecordFragment
+## Migrating to ProtectedRecord
 
 Two **breaking changes** affect callers. Update imports and type hints for `resolve()`, `resolveMany()` and `searchExact()`. Add `referenceKey` as the required third `Schema` argument, before `masks` and `blindIndexes`.
 
 ```diff
 -use Azukari\Core\Record\Record;
-+use Azukari\Core\Record\RecordFragment;
++use Azukari\Core\Record\ProtectedRecord;
 
 -$schema = new Schema('member', ['phone' => false], blindIndexes: ['phone']);
 +$schema = new Schema('member', ['phone' => false], referenceKey: null, blindIndexes: ['phone']);

@@ -12,7 +12,7 @@ use SensitiveParameter;
  *
  * @phpstan-import-type EncryptedRecord from VaultRecordReader
  */
-final class RecordFragment
+final class ProtectedRecord
 {
     /**
      * @internal Constructed after Vault has authorized the record.

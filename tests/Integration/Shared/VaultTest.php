@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\RecordFragment;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\ValueState;
 use Azukari\Core\Token;
@@ -19,7 +19,7 @@ it('returns the issued value to an authorized subject across connections', funct
     expect($this->pdo->query('SELECT id FROM vault_tokens')->fetchColumn())->toMatch('/^[0-9a-f]{32}$/');
     $otherVault = address_vault($this->database->connect());
     $result = $otherVault->resolve($this->admin, new Token($token->value));
-    expect($result)->toBeInstanceOf(RecordFragment::class);
+    expect($result)->toBeInstanceOf(ProtectedRecord::class);
 
     foreach (sample_address() as $field => $value) {
         $resolved = $result->read($field);

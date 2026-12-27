@@ -10,7 +10,7 @@ use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\RecordFragment;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
@@ -615,7 +615,7 @@ it('returns matches in ascending internal ID order across connections', function
 
     $reader = indexed_vault_search($this->database->connect());
     $matches = $reader->searchExact($this->admin, 'city', '東京');
-    expect(array_map(static fn(RecordFragment $record): string => $record->read('building')->value, $matches))
+    expect(array_map(static fn(ProtectedRecord $record): string => $record->read('building')->value, $matches))
         ->toBe($expected);
 })->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchCompleteness');
 

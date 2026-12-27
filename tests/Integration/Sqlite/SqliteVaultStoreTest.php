@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
-use Azukari\Core\Record\RecordFragment;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Storage\MysqlVaultStore;
 use Azukari\Core\Storage\SqliteVaultStore;
@@ -68,7 +68,7 @@ it('resolves a SQLite batch across multiple lookups', function (): void {
         $tokens[] = $vault->issue($this->admin, array_replace(sample_address(), ['street' => "street {$position}"]));
     }
 
-    $street = static fn(RecordFragment $record): ?string => $record->read('street')->value;
+    $street = static fn(ProtectedRecord $record): ?string => $record->read('street')->value;
     $singles = [];
     foreach ($tokens as $token) {
         $singles[] = $street($vault->resolve($this->admin, $token));

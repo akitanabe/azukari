@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\RecordFragment;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\VaultRecordReader;
 use Azukari\Core\VaultException;
@@ -18,7 +18,7 @@ beforeEach(function (): void {
         $this->cipher,
     );
     $row = ['id' => 'record-id', 'payload' => 'encrypted', 'key_version' => 'data-1', 'format_version' => 1];
-    $this->record = new RecordFragment($row, ['city' => Disclosure::Full], $reader);
+    $this->record = new ProtectedRecord($row, ['city' => Disclosure::Full], $reader);
 });
 
 it('rejects a field outside the schema', function (): void {

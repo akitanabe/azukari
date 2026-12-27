@@ -8,7 +8,7 @@ use Azukari\Core\Authorization\TokenAnchorAuthorizer;
 use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\DisclosureValue;
-use Azukari\Core\Record\RecordFragment;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\ValueState;
 use Azukari\Core\TokenAnchorManager;
@@ -47,7 +47,7 @@ it('requires the reference value on both issuance paths', function (string $_dat
     'null' => [['city' => 'Tokyo', 'address_id' => null]],
 ])->group('Azukari.Record.ReferenceKey');
 
-it('shares the authorized field disclosure and decryption across reads of each fragment', function (
+it('shares the authorized field disclosure and decryption across reads of each protected record', function (
     string $_database,
     DisclosureValue $expected,
 ): void {
@@ -68,12 +68,12 @@ it('shares the authorized field disclosure and decryption across reads of each f
     [$batch] = $vault->resolveMany($this->admin, [$token]);
     [$match] = $search->searchExact($this->admin, 'city', 'Tokyo');
     expect($reads)->toBe(1);
-    foreach ([$single, $batch, $match] as $fragment) {
-        expect($fragment)
-            ->toBeInstanceOf(RecordFragment::class)
-            ->and($fragment->reference())
+    foreach ([$single, $batch, $match] as $record) {
+        expect($record)
+            ->toBeInstanceOf(ProtectedRecord::class)
+            ->and($record->reference())
             ->toEqual($expected)
-            ->toBe($fragment->read('address_id'));
+            ->toBe($record->read('address_id'));
     }
     expect($reads)->toBe(3);
 })->with([
@@ -90,10 +90,10 @@ it('returns null without decrypting only when the reference key is disabled', fu
     $reader = new Vault($this->store, $schema, address_authorizer(), $keys);
 
     expect($reader->resolve($this->admin, $token)->reference())->toBeNull();
-    $fragment = $this->addresses->resolve($this->admin, $token);
-    expect($fragment->reference())
+    $record = $this->addresses->resolve($this->admin, $token);
+    expect($record->reference())
         ->toEqual(new DisclosureValue(Disclosure::Full, ValueState::Missing))
-        ->toBe($fragment->read('address_id'));
+        ->toBe($record->read('address_id'));
 })->group('Azukari.Record.ReferenceKey');
 
 it('does not create a search index for a reference key implicitly', function (): void {
