@@ -33,7 +33,7 @@ final class MysqlDatabase
         $sql = file_get_contents(__DIR__ . '/../../example/migrations/mysql/003_token_anchors.sql');
         [$create, $alter] = explode(';', $sql, limit: 2);
         $pdo->exec($create);
-        // Drop the referencing vault_tokens table before its parent.
+        // cleanup() runs in reverse. Appending the parent would violate the foreign key on vault_tokens.
         array_unshift($this->createdTables, 'vault_token_anchors');
         $pdo->exec($alter);
     }

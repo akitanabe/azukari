@@ -8,7 +8,7 @@ use Azukari\Core\VaultException;
 use PDO;
 use SensitiveParameter;
 
-/** @internal Anchor management and atomic issuance for PDO stores. */
+/** @internal */
 trait PdoTokenAnchors
 {
     public function insertAnchor(string $id, #[SensitiveParameter] string $hash, string $version): void
@@ -55,14 +55,15 @@ trait PdoTokenAnchors
     ): void {
         $this->transaction(function () use ($anchorId, $token, $payload, $tags): void {
             $id = $token['id'];
-            // SQLite serializes writers. InnoDB needs a locking read even at READ COMMITTED.
+            // At READ COMMITTED an unlocked InnoDB read could miss a concurrent revocation.
+            // SQLite already serializes writers.
             $suffix = $this->driver === 'mysql' ? ' FOR UPDATE' : ' RETURNING id';
             $insert = $this->execute(
                 'INSERT INTO vault_tokens (id, token_hash, token_key_version, schema_name, created_at, anchor_id)
                  SELECT ?, ?, ?, ?, ?, id FROM vault_token_anchors WHERE id = ? AND revoked_at IS NULL' . $suffix,
                 [$id, $token['hash'], $token['keyVersion'], $this->schema->name, gmdate('Y-m-d\TH:i:s\Z'), $anchorId],
             );
-            // SQLite rowCount() depends on PRAGMA count_changes.
+            // With PRAGMA count_changes enabled, SQLite's rowCount() can miss a successful insert.
             $inserted = $this->driver === 'mysql'
                 ? $insert->rowCount() === 1
                 : $insert->fetchAll(PDO::FETCH_COLUMN) === [$id];

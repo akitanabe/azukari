@@ -7,28 +7,28 @@ namespace Azukari\Core\Storage;
 use SensitiveParameter;
 
 /**
- * Shared anchors within one administrative domain. All readers in this domain
- * must enforce anchor state, including readers without an anchor authorizer.
- * Return an effective revocation timestamp for revoked anchors, exclude them
- * from search, and reject missing anchor references in the same read snapshot.
+ * Relying on TokenAnchorAuthorizer would let readers without one bypass revocation.
+ * Check bindings in the record's snapshot. Reject dangling references, report
+ * effective revocation on lookup and exclude revoked records from search.
  */
 interface TokenAnchorStore extends VaultStore
 {
-    /** Insert a new anchor. Never replace or reuse a previously issued ID. */
+    /** Reusing an ID could restore access through a dangling reference. */
     public function insertAnchor(string $id, #[SensitiveParameter] string $hash, string $version): void;
 
     /**
-     * Return the existing anchor, including revoked anchors. Fail on a miss.
+     * Fail on a miss. Revoked anchors must remain addressable so retries can be authorized.
+     *
      * @return array{id: string, revoked_at: ?string}
      */
     public function findAnchor(#[SensitiveParameter] string $hash, string $version): array;
 
-    /** Preserve the first revocation time, including on authorized retries. */
+    /** Preserve the first timestamp so retries cannot change when access ended. */
     public function revokeAnchor(string $id): void;
 
     /**
-     * Check the anchor is still active and persist the binding, record and tags
-     * atomically with respect to concurrent revocation.
+     * Revocation can commit after authorization. Check that the anchor is still
+     * active in the same atomic operation that writes the binding, record and tags.
      *
      * @param array{id: string, hash: string, keyVersion: string} $token
      * @param array{bytes: string, keyVersion: string, formatVersion: int} $payload

@@ -67,17 +67,14 @@ trait PdoRecordLookup
         yield from $candidates;
     }
 
-    /**
-     * Migration 003 is optional. Check the binding column rather than the
-     * anchor table so a missing table cannot make bound records standalone.
-     * Return the effective revocation time in the same snapshot as the payload.
-     */
     private function tokenSource(): string
     {
+        // Treating a missing anchor table as a pre-003 schema would bypass revocation.
         if (!$this->hasAnchorColumn()) {
             return 'vault_tokens';
         }
 
+        // A dangling reference also yields NULL for a.revoked_at, so COALESCE alone would admit it.
         return '(SELECT v.id, v.token_hash, v.token_key_version, v.schema_name,
                         COALESCE(v.revoked_at, a.revoked_at) AS revoked_at
                  FROM vault_tokens v LEFT JOIN vault_token_anchors a ON a.id = v.anchor_id

@@ -212,7 +212,6 @@ it('rejects dangling anchor references before per-record authorization or disclo
     $writer = anchored_vault($this->pdo, $schema, $this->policy);
     $token = $writer->issueWithAnchor($this->admin, $anchor, ['city' => '東京', 'building' => null]);
 
-    // Simulate a broken reference in a restored database.
     $sqlite = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
     $this->pdo->exec($sqlite ? 'PRAGMA foreign_keys = OFF' : 'SET FOREIGN_KEY_CHECKS = 0');
     try {
@@ -326,7 +325,7 @@ it('leaves the anchor usable from another connection when revocation fails', fun
     $before = $this->addresses->issueWithAnchor($this->admin, $anchor, sample_address());
     $other = $this->database->connect();
     $writer = anchored_vault($other, AddressVault::schema(), $this->policy);
-    // SQLite FAIL retains the UPDATE until the store rolls the transaction back.
+    // SQLite's ABORT would undo the UPDATE itself and hide a missing rollback in the store.
     $this->pdo->exec(
         $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
             ? "CREATE TRIGGER reject_revoke AFTER UPDATE ON vault_token_anchors BEGIN SELECT RAISE(FAIL, 'test'); END"

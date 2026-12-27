@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Azukari\Core\Authorization;
 
-/** Grant each anchor operation explicitly, independently of record permissions. */
+/** Permission to issue records says nothing about which anchors the writer may use. */
 interface TokenAnchorAuthorizer
 {
     public function authorizeAnchor(TokenAnchorAccessRequest $request): bool;

@@ -5,12 +5,15 @@ namespace Azukari.Vault.TokenAnchor
 open Azukari.Authorization Azukari.Authorization.RequestConsistency Azukari.Search
 
 /-!
-One management domain, with fresh internal IDs. Assume a successful handle
-lookup identifies the right internal ID, and a failed lookup gives no target.
-An anchor has no payload or parent. The store serializes the final check in
-Vault::issueWithAnchor with revocation and commits or rolls back each write.
-Reads use the anchor state from the same lookup as the record. The model
-concerns new requests. Previously returned readers remain unchanged.
+Assume one management domain, trusted subjects and handle lookups that
+identify the correct anchor or fail. IDs must be fresh because reuse
+could restore access to records bound to a missing anchor.
+
+The store must commit each write atomically and serialize issuance with
+revocation. A separate check would let revocation commit before insertion.
+
+Each new read sees the record and anchor in one snapshot. Revocation
+cannot retract the permissions captured by an earlier reader.
 -/
 
 inductive State where
@@ -26,7 +29,6 @@ inductive Action where
   | add (anchor : String) (schema : List UInt8)
   | revoke (anchor : String)
 
-/-- TokenAnchorAuthorizer decisions for a trusted subject and operation. -/
 abbrev Permissions := String → Action → Bool
 
 inductive Change where
@@ -42,8 +44,6 @@ structure Attempt where
 
 variable (db : Anchors) (a : Attempt)
 
-/-- Only a fresh anchor can be created. Each revocation needs its own
-    permission, and the first committed revocation fixes the timestamp. -/
 def Committed (out : State) : Prop :=
   a.persisted = true ∧ match a.change with
   | .create => a.permits a.subject .create = true ∧ db a.id = .missing ∧ out = .active
@@ -99,8 +99,8 @@ theorem revoked_stays_revoked (id : String) (first : Nat) (prior : db id = .revo
         simp [applyWrite, write, prior, action] <;> split <;> simp [prior]
     · exact (other_unchanged db op id same).trans prior
 
-/-- As in Lifecycle, follow a single fresh record identity. The binding is
-    its issuance history, even when the record itself has been erased. -/
+/-- The model keeps the original binding after erasure so that binding
+    immutability also covers histories ending in erasure. -/
 structure RecordState where
   anchor : Option String
   status : Status
@@ -109,8 +109,8 @@ structure RecordState where
 variable (s : Scope String) (vault : Authorizer String String) (permits : Permissions)
   (id : String) (valid persisted : Bool)
 
-/-- Both grants refer to the same subject and schema. The binding is
-    mandatory on this path, even for a caller allowed to issue standalone. -/
+/-- Falling back to standalone issuance would put the record beyond
+    the reach of future anchor revocation. -/
 def Published (row : RecordState) : Prop :=
   db id = .active ∧ permits s.context (.add id s.schema) = true ∧
   (vault ⟨s.context, .vault .issue, s.schema, none, s.fields⟩).allowed = true ∧
@@ -135,7 +135,6 @@ theorem issue_with_anchor_iff (row : RecordState) :
 
 variable (row : RecordState)
 
-/-- Individual operations still use the token's status and policy. -/
 def individual (recordId : String) (ops : List (Mutation × Policy String)) : RecordState :=
   { row with status := run recordId row.status ops }
 
@@ -147,8 +146,8 @@ theorem denied_individual_unchanged (recordId : String) (action : Mutation) (p :
     individual row recordId [(action, p)] = row := by
   simp [individual, run, denied_preserves_status recordId row.status action p denied]
 
-/-- Effective status drives resolve, resolveMany and candidate retrieval.
-    A dangling reference fails closed even if the token itself is active. -/
+/-- Treating a missing anchor as an absent binding would let a broken
+    reference bypass revocation. -/
 def effective : Status :=
   match row.status, row.anchor with
   | .active, some anchor => if db anchor == .active then .active else .revoked
@@ -159,8 +158,6 @@ theorem effective_active_iff :
       row.status = .active ∧ ∀ anchor, row.anchor = some anchor → db anchor = .active := by
   cases status : row.status <;> cases link : row.anchor <;> simp [effective, link, status]
 
-/-- Even after an anchor was revoked, the caller can erase individual
-    records with the usual grant. No later grant restores them. -/
 theorem erased_individual_stays_missing (recordId : String) (p : Policy String)
     (granted : OperationPermitted p (.erase recordId)) (later : List (Mutation × Policy String)) :
     effective db (individual row recordId ((.erase, p) :: later)) = .missing := by
@@ -181,9 +178,6 @@ theorem unaffected (unrelated : row.anchor ≠ some a.id) :
     have other : anchor ≠ a.id := by simpa [link] using unrelated
     simp [other_unchanged db a anchor other]
 
-/-- Either serialization of issueWithAnchor and a committed revocation.
-    If issue committed first, no later operation can restore access, even
-    with a new grant. If revocation committed first, no issue can commit. -/
 theorem issue_revoke_race (stamp : Nat) (committed : write db a = some (.revoked stamp))
     (later : List Attempt) :
     let final := later.foldl applyWrite (applyWrite db a)
@@ -199,14 +193,13 @@ theorem issue_revoke_race (stamp : Nat) (committed : write db a = some (.revoked
     obtain ⟨_, _, _, _, _, rfl⟩ := (issue_with_anchor_iff ..).mp success
     simp [effective_active_iff, binding_immutable, stopped]
 
-/- The same internal ID determines the link for both read paths, across
-    all registered schemas. Only reads apply this filter. The stored
-    row is still available for individually authorized revoke and erase. -/
 variable (links : String → Option String) (records : History.State)
 
 def visible (r : IndexedQuery.Row) : Bool :=
   effective db ⟨links r.id, r.stored.status⟩ == .active
 
+/-- Filtering the stored table itself would also hide revoked records
+    from callers authorized to erase them. -/
 def readTable : TokenTable String :=
   fun hash => (records.db.table hash).filter (visible db links)
 
@@ -244,9 +237,6 @@ theorem inactive_anchor_blocks_reads (ctx : Lookup) (req : ReadRequest String)
 
 open AuthorizedSearch
 
-/-- Candidate retrieval excludes inactive anchors before policy callbacks.
-    On the visible subset the existing index and authorization proofs give
-    the same order, exact matches, and field projections as ordinary search. -/
 theorem search_result (q : Query) (tag : String → List UInt8 → String)
     (inv : History.Invariant (indexed s vault q tag) records) (start : SearchCalls)
     (calls : String → Calls) (out : List ProjectedRecord)

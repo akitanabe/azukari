@@ -14,7 +14,7 @@ use Azukari\Core\Cryptography\PayloadContext;
 use Azukari\Core\Storage\TokenAnchorStore;
 use SensitiveParameter;
 
-/** @internal Issuance paths for Vault. */
+/** @internal */
 trait VaultIssuance
 {
     /**
@@ -28,7 +28,9 @@ trait VaultIssuance
     }
 
     /**
-     * Permanently bind a new record after both schema and anchor authorization.
+     * The binding is permanent. Falling back to issue() would leave the record
+     * accessible after anchor revocation.
+     *
      * @param array<string, mixed> $value
      */
     public function issueWithAnchor(

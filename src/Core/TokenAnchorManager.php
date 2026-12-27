@@ -12,7 +12,7 @@ use Azukari\Core\Cryptography\VaultKeyProvider;
 use Azukari\Core\Storage\TokenAnchorStore;
 use SensitiveParameter;
 
-/** All writers sharing anchors must use the same store domain and token keys. */
+/** Writers in one domain need the same token key and version to look up a shared anchor. */
 final readonly class TokenAnchorManager
 {
     public function __construct(
@@ -35,7 +35,7 @@ final readonly class TokenAnchorManager
         });
     }
 
-    /** Stop new use of all bound tokens, retaining their data and individual state. */
+    /** Revocation blocks new reads while preserving each record for individually authorized erasure. */
     public function revoke(AccessContext $context, #[SensitiveParameter] TokenAnchor $anchor): void
     {
         VaultException::run(function () use ($context, $anchor): void {
@@ -44,6 +44,7 @@ final readonly class TokenAnchorManager
                 $version = $this->keys->activeTokenKeyVersion();
                 $hash = $anchor->lookupHash($this->keys->tokenKey($version));
                 $id = $this->store->findAnchor($hash, $version)['id'];
+                // Skipping authorization for an already revoked anchor would reveal its status.
                 $this->authorize($context, TokenAnchorOperation::Revoke, $id);
                 $this->store->revokeAnchor($id);
             });

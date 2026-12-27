@@ -6,7 +6,6 @@ namespace Azukari\Core;
 
 use SensitiveParameter;
 
-/** Opaque handle for revoking the records bound to it at issuance. */
 final readonly class TokenAnchor
 {
     public function __construct(
@@ -18,13 +17,14 @@ final readonly class TokenAnchor
         }
     }
 
-    /** @internal Use a distinct input domain from the raw 32-byte Token lookup. */
+    /** @internal */
     public function lookupHash(#[SensitiveParameter] string $key): string
     {
         if (strlen($key) !== 32) {
             throw new VaultException();
         }
 
+        // Tokens share this key. Without the prefix, identical handles would have identical lookup hashes.
         return hash_hmac('sha256', "Azukari.TokenAnchor\0" . pack('H*', $this->value), $key);
     }
 
