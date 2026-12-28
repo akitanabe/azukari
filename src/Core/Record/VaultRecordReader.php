@@ -23,6 +23,11 @@ final readonly class VaultRecordReader
         private PayloadCipher $cipher,
     ) {}
 
+    public function referenceKey(): ?string
+    {
+        return $this->schema->referenceKey;
+    }
+
     /**
      * @param EncryptedRecord $record
      * @param array<string, Disclosure> $permissions

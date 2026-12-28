@@ -28,7 +28,7 @@ beforeEach(function (): void {
     $this->keys->method('tokenKey')->willReturn(str_repeat('t', times: 32));
     $this->keys->expects($this->never())->method('activeDataKeyVersion');
     $this->cipher = $this->createMock(PayloadCipher::class);
-    $schema = new Schema('address', ['city' => false]);
+    $schema = new Schema('address', ['city' => false], referenceKey: null);
     $this->vault = new Vault($store, $schema, address_authorizer(), $this->keys, $this->cipher);
     $this->token = new Token(str_repeat('a', times: 64));
 });

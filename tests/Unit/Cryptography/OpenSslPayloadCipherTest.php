@@ -43,7 +43,7 @@ it('rejects incomplete payloads', function (string $payload): void {
 
 it('reads a stored version one payload with its original record context', function (): void {
     $reader = new VaultRecordReader(
-        new Schema('address', ['city' => false]),
+        new Schema('address', ['city' => false], referenceKey: null),
         address_keys(),
         new OpenSslPayloadCipher(),
     );

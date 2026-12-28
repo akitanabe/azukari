@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\VaultRecordReader;
 use Azukari\Core\VaultException;
@@ -12,9 +12,13 @@ use Azukari\Core\VaultException;
 beforeEach(function (): void {
     $this->cipher = $this->createStub(PayloadCipher::class);
     $this->cipher->method('formatVersion')->willReturn(1);
-    $reader = new VaultRecordReader(new Schema('address', ['city' => false]), address_keys(), $this->cipher);
+    $reader = new VaultRecordReader(
+        new Schema('address', ['city' => false], referenceKey: null),
+        address_keys(),
+        $this->cipher,
+    );
     $row = ['id' => 'record-id', 'payload' => 'encrypted', 'key_version' => 'data-1', 'format_version' => 1];
-    $this->record = new Record($row, ['city' => Disclosure::Full], $reader);
+    $this->record = new ProtectedRecord($row, ['city' => Disclosure::Full], $reader);
 });
 
 it('rejects a field outside the schema', function (): void {

@@ -13,7 +13,7 @@ beforeEach()->with('databases');
 
 it('uses the original mask even when its reference changes before the first read', function (): void {
     $mask = static fn(string $code): string => substr($code, offset: 0, length: 3) . '-****';
-    $schema = new Schema('address', ['postal_code' => false], masks: ['postal_code' => &$mask]);
+    $schema = new Schema('address', ['postal_code' => false], referenceKey: null, masks: ['postal_code' => &$mask]);
     $vault = new Vault(vault_store($this->pdo, $schema), $schema, address_authorizer(), address_keys());
     $token = $vault->issue($this->admin, ['postal_code' => '100-0001']);
     $record = $vault->resolve(new AccessContext('operator'), $token);
@@ -26,7 +26,7 @@ it('uses the original mask even when its reference changes before the first read
 it('keeps the original nullability rules when issuing records', function (): void {
     $city = false;
     $building = true;
-    $schema = new Schema('address', ['city' => &$city, 'building' => &$building]);
+    $schema = new Schema('address', ['city' => &$city, 'building' => &$building], referenceKey: null);
     $vault = new Vault(vault_store($this->pdo, $schema), $schema, address_authorizer(), address_keys());
 
     $city = true;
@@ -45,6 +45,7 @@ it('keeps the original index list for both issuance and search', function (): vo
     $schema = new Schema(
         'address',
         ['city' => false, 'street' => false, 'building' => false],
+        referenceKey: null,
         blindIndexes: [&$index, 'city'],
     );
     $store = vault_store($this->pdo, $schema);

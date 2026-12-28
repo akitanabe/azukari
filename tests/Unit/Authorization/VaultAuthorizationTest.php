@@ -27,7 +27,7 @@ it('does not consume an encryption attempt or insert a record when issuance is d
         ->method('authorize')
         ->with(new AccessRequest($context, Operation::Issue, 'address', null, ['city']))
         ->willReturn(new AccessDecision(false));
-    $vault = new Vault($store, new Schema('address', ['city' => false]), $policy, address_keys());
+    $vault = new Vault($store, new Schema('address', ['city' => false], referenceKey: null), $policy, address_keys());
 
     expect(fn() => $vault->issue($context, ['city' => '東京']))->toThrow(VaultException::class);
 })->group(

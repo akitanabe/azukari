@@ -13,11 +13,16 @@ use Azukari\Core\VaultSearch;
 
 beforeEach(function (): void {
     $this->database->migrateIndexes($this->pdo);
-    $old = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city']);
+    $old = new Schema('address', ['city' => false, 'building' => true], referenceKey: null, blindIndexes: ['city']);
     $this->writer = new Vault(vault_store($this->pdo, $old), $old, address_authorizer(), address_keys());
 
     // A field that allowed null at issuance now requires a string. Only city is visible.
-    $this->current = new Schema('address', ['city' => false, 'building' => false], blindIndexes: ['city']);
+    $this->current = new Schema(
+        'address',
+        ['city' => false, 'building' => false],
+        referenceKey: null,
+        blindIndexes: ['city'],
+    );
     $this->store = vault_store($this->database->connect(), $this->current);
     $policy = $this->createStub(VaultAuthorizer::class);
     $policy->method('authorize')->willReturn(new AccessDecision(true, ['city' => Disclosure::Full]));
@@ -53,7 +58,7 @@ it('skips disclosure validation for a nonmatch without losing an authorized matc
 })->group('Azukari.Record.PayloadValidation', 'Azukari.Vault.StoredSearch', 'Azukari.Search.DecryptionOrder');
 
 it('discloses a newly required field as missing in older records on both read paths', function (): void {
-    $old = new Schema('address', ['city' => false], blindIndexes: ['city']);
+    $old = new Schema('address', ['city' => false], referenceKey: null, blindIndexes: ['city']);
     $writer = new Vault(vault_store($this->pdo, $old), $old, address_authorizer(), address_keys());
     $token = $writer->issue($this->admin, ['city' => '東京']);
     $reader = new Vault($this->store, $this->current, address_authorizer(), address_keys());

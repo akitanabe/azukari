@@ -9,9 +9,9 @@ Azukari is a PHP library for storing and selectively disclosing confidential rec
 Keep these responsibilities separate. Azukari provides `Vault` and `VaultSearch`. Applications define TypedVault and VaultDTO.
 
 - **Vault** issues, resolves, revokes, and erases records through tokens. At issuance, it stores configured search index entries with the record.
-- **VaultSearch** checks search permission, verifies exact matches on indexed fields, and returns authorized `Record` objects.
+- **VaultSearch** checks search permission, verifies exact matches on indexed fields, and returns authorized `ProtectedRecord` objects.
 - **TypedVault** binds the request's `AccessContext` and delegates domain operations such as `findByPostalCode()` to library APIs.
-- **VaultDTO** exposes `Record` fields under domain names and conveys each field's value and disclosure state through `DisclosureValue`.
+- **VaultDTO** exposes `ProtectedRecord` fields under domain names and conveys each field's value and disclosure state through `DisclosureValue`.
 
 ## Formal Verification
 

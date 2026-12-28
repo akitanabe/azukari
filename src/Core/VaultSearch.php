@@ -13,7 +13,7 @@ use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\VaultRecordReader;
 use Azukari\Core\Storage\BlindIndexStore;
@@ -44,7 +44,7 @@ final readonly class VaultSearch
     /**
      * Search one indexed string field by byte equality. Null and absent values never match.
      * Search requires Full for the field at schema and row level. Resolve controls disclosure.
-     * @return list<Record> Authorized matches in internal ID order.
+     * @return list<ProtectedRecord> Authorized matches in internal ID order.
      */
     public function searchExact(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
     {
@@ -55,7 +55,7 @@ final readonly class VaultSearch
         });
     }
 
-    /** @return list<Record> */
+    /** @return list<ProtectedRecord> */
     private function find(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
     {
         if (!in_array($field, $this->schema->blindIndexes, strict: true) || !$this->canSearch($context, $field, null)) {
@@ -81,7 +81,7 @@ final readonly class VaultSearch
             }
             $values = $this->reader->decrypt($row);
             if (($values[$field] ?? null) === $value) {
-                $matches[] = new Record(
+                $matches[] = new ProtectedRecord(
                     $row,
                     $decision->fields,
                     $this->reader,

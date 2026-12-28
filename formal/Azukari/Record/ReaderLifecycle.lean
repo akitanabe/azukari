@@ -5,7 +5,7 @@ namespace Azukari.Record.ReaderLifecycle
 
 open Azukari.Authorization Azukari.Vault
 
-/-- Immutable request-scoped inputs to Record::read. AccessDecision captures
+/-- Immutable request-scoped inputs to ProtectedRecord::read. AccessDecision captures
     the values of grants, even for PHP array entries held by reference. Assume
     a stable schema and trusted masks when loading succeeds. -/
 structure Reader (ι : Type) where

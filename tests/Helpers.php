@@ -154,7 +154,12 @@ function indexed_vault_search(PDO $pdo, ?VaultAuthorizer $authorizer = null): Va
 
 function indexed_schema(): Schema
 {
-    return new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['city', 'building']);
+    return new Schema(
+        'address',
+        ['city' => false, 'building' => true],
+        referenceKey: null,
+        blindIndexes: ['city', 'building'],
+    );
 }
 
 function vault_store(PDO $pdo, Schema $schema): BlindIndexStore

@@ -41,7 +41,12 @@ it('resolves tokens individually when the store has no batch support', function 
             'key_version' => 'data-1',
             'format_version' => 1,
         ]);
-    $vault = new Vault($store, new Schema('address', ['city' => false]), address_authorizer(), $keys);
+    $vault = new Vault(
+        $store,
+        new Schema('address', ['city' => false], referenceKey: null),
+        address_authorizer(),
+        $keys,
+    );
 
     expect($vault->resolveMany(new AccessContext('admin'), [$token]))->toHaveCount(1);
 })->group('Azukari.Vault.BatchAuthorization', 'Azukari.Vault.BatchEquivalence');
@@ -62,7 +67,12 @@ it('requests one dense list of distinct hashes from a batch store and preserves 
         ->method('findRecords')
         ->with([$a, $b], 'token-1')
         ->willReturn([$a => ['id' => 'a'] + $row, $b => ['id' => 'b'] + $row]);
-    $vault = new Vault($store, new Schema('address', ['city' => false]), address_authorizer(), $keys);
+    $vault = new Vault(
+        $store,
+        new Schema('address', ['city' => false], referenceKey: null),
+        address_authorizer(),
+        $keys,
+    );
 
     expect($vault->resolveMany(new AccessContext('admin'), [$first, $first, $second]))->toHaveCount(3);
 })->group('Azukari.Vault.ResolveMany', 'Azukari.Vault.BatchEquivalence');
@@ -72,7 +82,12 @@ it('rejects an active transaction before asking the store to write', function (s
     $store->method('schemaName')->willReturn('address');
     $store->expects($this->once())->method('requireOutsideTransaction')->willThrowException(new VaultException());
     $store->expects($this->never())->method('transaction');
-    $vault = new Vault($store, new Schema('address', ['city' => false]), address_authorizer(), address_keys());
+    $vault = new Vault(
+        $store,
+        new Schema('address', ['city' => false], referenceKey: null),
+        address_authorizer(),
+        address_keys(),
+    );
     $token = new Token(str_repeat('a', times: 64));
 
     expect(fn() => $vault->$operation(new AccessContext('admin'), $token))->toThrow(VaultException::class);

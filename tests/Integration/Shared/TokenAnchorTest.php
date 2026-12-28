@@ -163,7 +163,7 @@ it('revokes across schemas while retaining ciphertext, indexes and all individua
     $id = $this->pdo->query('SELECT id FROM vault_token_anchors')->fetchColumn();
     $second = $this->anchors->create($this->admin);
     $addresses = anchored_vault($other, indexed_schema(), $this->policy);
-    $contacts = anchored_vault($other, new Schema('contact', ['phone' => false]), $this->policy);
+    $contacts = anchored_vault($other, new Schema('contact', ['phone' => false], referenceKey: null), $this->policy);
     $contact = $contacts->issueWithAnchor($this->admin, $anchor, ['phone' => '0123']);
     expect($this->policy->requests[2])->toBe([$this->admin, TokenAnchorOperation::Add, $id, 'contact']);
 

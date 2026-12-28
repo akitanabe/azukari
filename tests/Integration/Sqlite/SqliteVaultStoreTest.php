@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Azukari\Core\Authorization\AccessContext;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Storage\MysqlVaultStore;
 use Azukari\Core\Storage\SqliteVaultStore;
@@ -11,7 +11,7 @@ use Azukari\Core\VaultException;
 use Azukari\Example\AddressVault;
 
 it('checks the PDO driver and keeps the MySQL name limit specific to MySQL', function (): void {
-    $schema = new Schema(str_repeat('a', times: 59), ['city' => false]);
+    $schema = new Schema(str_repeat('a', times: 59), ['city' => false], referenceKey: null);
     expect(fn() => new MysqlVaultStore($this->pdo, AddressVault::schema()))
         ->toThrow(VaultException::class)
         ->and(new SqliteVaultStore($this->pdo, $schema)->schemaName())
@@ -68,7 +68,7 @@ it('resolves a SQLite batch across multiple lookups', function (): void {
         $tokens[] = $vault->issue($this->admin, array_replace(sample_address(), ['street' => "street {$position}"]));
     }
 
-    $street = static fn(Record $record): ?string => $record->read('street')->value;
+    $street = static fn(ProtectedRecord $record): ?string => $record->read('street')->value;
     $singles = [];
     foreach ($tokens as $token) {
         $singles[] = $street($vault->resolve($this->admin, $token));

@@ -44,7 +44,8 @@ final readonly class AddressVault
                 'street' => false,
                 'building' => true,
             ],
-            [
+            referenceKey: null,
+            masks: [
                 'postal_code' => static fn(string $value): string => substr($value, offset: 0, length: 3) . '-****',
             ],
         );

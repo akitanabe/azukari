@@ -13,7 +13,7 @@ use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Cryptography\VaultKeyProvider;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Record\VaultRecordReader;
 use Azukari\Core\Storage\BatchVaultStore;
@@ -70,9 +70,9 @@ final readonly class Vault
      * Check the token and authorization now, and defer decryption to a field read.
      * The reader applies the permissions captured here. Keep it within the current request.
      */
-    public function resolve(AccessContext $context, #[SensitiveParameter] Token $token): Record
+    public function resolve(AccessContext $context, #[SensitiveParameter] Token $token): ProtectedRecord
     {
-        return VaultException::run(function () use ($context, $token): Record {
+        return VaultException::run(function () use ($context, $token): ProtectedRecord {
             $this->store->requireOutsideTransaction();
 
             return $this->authorizeRecord($context, $this->findRecord($token));
@@ -84,7 +84,7 @@ final readonly class Vault
      * Preserve input order and duplicates. A missing, revoked, or denied record fails the whole call.
      *
      * @param list<Token> $tokens
-     * @return list<Record>
+     * @return list<ProtectedRecord>
      */
     public function resolveMany(AccessContext $context, #[SensitiveParameter] array $tokens): array
     {
@@ -151,14 +151,14 @@ final readonly class Vault
     }
 
     /** @param StoredRecord $record */
-    private function authorizeRecord(AccessContext $context, #[SensitiveParameter] array $record): Record
+    private function authorizeRecord(AccessContext $context, #[SensitiveParameter] array $record): ProtectedRecord
     {
         if ($record['revoked_at'] !== null) {
             throw new VaultException();
         }
         $decision = $this->authorize($context, Operation::Resolve, $record['id']);
 
-        return new Record($record, $decision->fields, $this->reader);
+        return new ProtectedRecord($record, $decision->fields, $this->reader);
     }
 
     private function authorize(AccessContext $context, Operation $operation, ?string $id): AccessDecision

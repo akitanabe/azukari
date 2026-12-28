@@ -10,7 +10,7 @@ use Azukari\Core\Authorization\VaultAuthorizer;
 use Azukari\Core\Cryptography\OpenSslPayloadCipher;
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
-use Azukari\Core\Record\Record;
+use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
@@ -64,7 +64,7 @@ it('preserves valid field names through issuance, resolution and indexed search'
     string $_database,
     string $field,
 ): void {
-    $schema = new Schema('address', [$field => false], blindIndexes: [$field]);
+    $schema = new Schema('address', [$field => false], referenceKey: null, blindIndexes: [$field]);
     $store = vault_store($this->pdo, $schema);
     $vault = new Vault($store, $schema, address_authorizer(), address_keys());
     $search = new VaultSearch($store, $schema, address_authorizer(), address_keys());
@@ -85,7 +85,12 @@ it('preserves valid field names through issuance, resolution and indexed search'
 ])->group('Azukari.Record.SchemaValidity');
 
 it('indexes empty strings but skips null and unconfigured fields', function (): void {
-    $schema = new Schema('address', ['city' => false, 'building' => true], blindIndexes: ['building']);
+    $schema = new Schema(
+        'address',
+        ['city' => false, 'building' => true],
+        referenceKey: null,
+        blindIndexes: ['building'],
+    );
     $store = vault_store($this->pdo, $schema);
     $vault = new Vault($store, $schema, address_authorizer(), address_keys());
     $search = new VaultSearch($store, $schema, address_authorizer(), address_keys());
@@ -372,7 +377,13 @@ it('authorizes the same candidate before decryption and discloses only after a m
         $trace[] = 'mask';
         return '[' . $value . ']';
     };
-    $schema = new Schema('address', ['city' => false, 'building' => true], ['city' => $mask], ['city', 'building']);
+    $schema = new Schema(
+        'address',
+        ['city' => false, 'building' => true],
+        referenceKey: null,
+        masks: ['city' => $mask],
+        blindIndexes: ['city', 'building'],
+    );
     $search = new VaultSearch(vault_store($this->pdo, $schema), $schema, $policy, $keys, $cipher);
     $lookup = fn() => $search->searchExact($this->admin, 'city', '東京');
     $sequence = [['schema', null], ['row', $id], ['resolve', $id], 'key', 'decrypt', 'mask'];
@@ -402,13 +413,18 @@ it('compares the decrypted field byte for byte even for identical index tags', f
     string $query,
     array $candidate,
 ): void {
-    $schema = new Schema('address', ['building' => true], blindIndexes: ['building']);
+    $schema = new Schema('address', ['building' => true], referenceKey: null, blindIndexes: ['building']);
     $writer = new Vault(vault_store($this->pdo, $schema), $schema, address_authorizer(), address_keys());
     $writer->issue($this->admin, ['building' => $query]);
     $tag = $this->pdo->query('SELECT tag FROM vault_blind_indexes')->fetchColumn();
 
     // Give the second record the same tag even if building is absent or null.
-    $schema = new Schema('address', array_fill_keys(array_keys($candidate), value: true), blindIndexes: ['city']);
+    $schema = new Schema(
+        'address',
+        array_fill_keys(array_keys($candidate), value: true),
+        referenceKey: null,
+        blindIndexes: ['city'],
+    );
     $writer = new Vault(vault_store($this->pdo, $schema), $schema, address_authorizer(), address_keys());
     $writer->issue($this->admin, $candidate);
     $this->pdo->prepare('UPDATE vault_blind_indexes SET tag = ?')->execute([$tag]);
@@ -498,7 +514,13 @@ it('fails the entire search when a later authorized match cannot be disclosed', 
         }
         return '***';
     };
-    $schema = new Schema('address', ['city' => false, 'building' => true], ['building' => $mask], ['city', 'building']);
+    $schema = new Schema(
+        'address',
+        ['city' => false, 'building' => true],
+        referenceKey: null,
+        masks: ['building' => $mask],
+        blindIndexes: ['city', 'building'],
+    );
     $policy = new class implements VaultAuthorizer {
         public function authorize(AccessRequest $request): AccessDecision
         {
@@ -593,7 +615,8 @@ it('returns matches in ascending internal ID order across connections', function
 
     $reader = indexed_vault_search($this->database->connect());
     $matches = $reader->searchExact($this->admin, 'city', '東京');
-    expect(array_map(static fn(Record $record): string => $record->read('building')->value, $matches))->toBe($expected);
+    expect(array_map(static fn(ProtectedRecord $record): string => $record->read('building')->value, $matches))
+        ->toBe($expected);
 })->group('Azukari.Search.SearchExact', 'Azukari.Search.SearchCompleteness');
 
 it('returns identical matches once per ID across token versions and excludes other schemas', function (): void {
@@ -653,10 +676,11 @@ it('applies the same resolve decision to search, single and duplicate batch read
     $schema = new Schema(
         'address',
         ['city' => false, 'building' => true],
-        [
+        referenceKey: null,
+        masks: [
             'building' => static fn(string $value): string => substr($value, offset: 0, length: 1) . '*',
         ],
-        ['city', 'building'],
+        blindIndexes: ['city', 'building'],
     );
     $store = vault_store($this->pdo, $schema);
     $vault = new Vault($store, $schema, $policy, address_keys());

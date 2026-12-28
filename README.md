@@ -2,7 +2,7 @@
 
 English · [日本語](README.ja.md)
 
-Azukari is a PHP library for storing **confidential data** separately from business records and controlling access to individual fields. Your application keeps a token and uses it to request the data a caller is allowed to see.
+Azukari is a PHP library for storing **confidential data** separately from business records and controlling access to individual fields. A `ProtectedRecord` exposes encrypted fields according to the access policy. Your application uses a token to retrieve the protected record. To look up the business record after a search, it can read an authorized identifier from the protected record.
 
 You define the schema and access policy for each kind of data, such as contract terms, internal financial figures or personal information. Azukari encrypts each record and applies your policy when a caller reads it. A field can be disclosed in full, masked or withheld.
 
@@ -11,9 +11,9 @@ You define the schema and access policy for each kind of data, such as contract 
 | Component | Responsibility |
 |---|---|
 | [Vault](src/Core/Vault.php) | Issues, resolves, revokes and erases records through tokens. At issuance, it stores any configured search index entries with the record. |
-| [VaultSearch](src/Core/VaultSearch.php) | Finds records by an indexed field. It checks search permission, verifies candidates and returns matches the caller may resolve as `Record` objects. |
+| [VaultSearch](src/Core/VaultSearch.php) | Finds records by an indexed field. It checks search permission, verifies candidates and returns authorized `ProtectedRecord` objects. |
 | TypedVault | Binds the request's `AccessContext` and exposes domain operations such as `resolve()` and `findByPostalCode()`. |
-| VaultDTO | Exposes `Record` fields under domain names and returns their values and disclosure states through `DisclosureValue`. |
+| VaultDTO | Exposes `ProtectedRecord` fields under domain names and returns their values and disclosure states through `DisclosureValue`. |
 
 The library provides `Vault` and `VaultSearch` as general-purpose APIs. Your application defines its own TypedVault and VaultDTO.
 
@@ -25,9 +25,9 @@ From a checkout, use PHP 8.5 or later with OpenSSL, PDO, PDO SQLite and Composer
 composer install
 ```
 
-In this example, a support agent can see the supplier's name and the last four characters of a contract reference. The negotiated price stays hidden. The application defines these fields and permissions.
+In this example, a support agent can see the supplier's name and the last four characters of a contract reference. The negotiated price stays hidden. Billing can search by supplier and read the full contract number.
 
-Save the three PHP blocks below in order as `demo.php` in the repository root and run `php demo.php`. The demo uses an in-memory database, temporary keys and two fictional identities. All data disappears when the process exits.
+Save the three PHP blocks below in order as `demo.php` in the repository root and run `php demo.php`. The demo uses an in-memory database, temporary keys and three fictional identities. All data disappears when the process exits.
 
 <details>
 <summary>1. Set up the database, keys and access policy</summary>
@@ -38,7 +38,7 @@ Save the three PHP blocks below in order as `demo.php` in the repository root an
 require __DIR__ . '/vendor/autoload.php';
 
 use Azukari\Core\Authorization\{AccessContext, AccessDecision, AccessRequest, Operation, VaultAuthorizer};
-use Azukari\Core\Cryptography\VaultKeyProvider;
+use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
 use Azukari\Core\Storage\SqliteVaultStore;
@@ -47,18 +47,22 @@ use Azukari\Core\Vault;
 $pdo = new PDO('sqlite::memory:');
 $pdo->exec('PRAGMA foreign_keys = ON');
 $pdo->exec(file_get_contents(__DIR__ . '/example/migrations/001_address.sql'));
+$pdo->exec(file_get_contents(__DIR__ . '/example/migrations/002_blind_indexes.sql'));
 $pdo->exec('ALTER TABLE address_vault RENAME TO contract_vault');
 
-$keys = new class implements VaultKeyProvider {
+$keys = new class implements BlindIndexKeyProvider {
     private string $token;
     private string $data;
+    private string $index;
 
     public function __construct()
     {
         $this->token = random_bytes(32);
         $this->data = random_bytes(32);
+        $this->index = random_bytes(32);
     }
 
+    public function indexKey(): string { return $this->index; }
     public function activeTokenKeyVersion(): string { return 't1'; }
     public function activeDataKeyVersion(): string { return 'd1'; }
     public function tokenKey(string $version): string { return match ($version) { 't1' => $this->token }; }
@@ -70,9 +74,11 @@ $authorizer = new class implements VaultAuthorizer {
     {
         return match ([$request->context->subjectId, $request->operation]) {
             ['writer', Operation::Issue] => new AccessDecision(true),
+            ['billing', Operation::Search] => new AccessDecision(true, ['supplier' => Disclosure::Full]),
+            ['billing', Operation::Resolve] => new AccessDecision(true, ['contract_no' => Disclosure::Full]),
             ['support', Operation::Resolve] => new AccessDecision(true, [
                 'supplier' => Disclosure::Full,
-                'reference' => Disclosure::Masked,
+                'contract_no' => Disclosure::Masked,
             ]),
             default => new AccessDecision(false),
         };
@@ -90,15 +96,19 @@ Declare at least one field. Field names must be valid UTF-8 strings, must not st
 
 Each field holds a string. Set its flag to `true` to also accept `null`. The schema defines how to mask a field. The policy above determines who receives that mask.
 
+Pass the name of one declared, non-nullable field as `referenceKey`. Both issuance methods require its value. The identifier is encrypted with the other fields. Pass `referenceKey: null` if you have no identifier. All other schema checks still apply.
+
 Schema construction copies nullability, mask and index entries by value, including PHP references. Keep mask closures deterministic. Mutable state captured by a closure remains under application control.
 
 ```php
 $schema = new Schema(
     'contract',
-    ['supplier' => false, 'reference' => false, 'price' => true],
+    ['supplier' => false, 'contract_no' => false, 'price' => true],
+    referenceKey: 'contract_no',
     masks: [
-        'reference' => static fn(string $value): string => '****' . substr($value, -4),
+        'contract_no' => static fn(string $value): string => '****' . substr($value, -4),
     ],
+    blindIndexes: ['supplier'],
 );
 
 $store = new SqliteVaultStore($pdo, $schema);
@@ -107,22 +117,24 @@ $vault = new Vault($store, $schema, $authorizer, $keys);
 
 ### 3. Issue a token and read the permitted fields
 
-[Vault](src/Core/Vault.php) encrypts the record and returns a token. Resolving the token checks access and returns a [Record](src/Core/Record/Record.php). The first field read decrypts the payload and applies the disclosure rules. Later reads reuse the disclosed values.
+[Vault](src/Core/Vault.php) encrypts the record and returns a token. Resolving the token checks access and returns a [ProtectedRecord](src/Core/Record/ProtectedRecord.php). The first field read decrypts the payload and applies the disclosure rules. Later reads reuse the disclosed values.
 
 ```php
 $token = $vault->issue(new AccessContext('writer'), [
     'supplier' => 'Example Ltd.',
-    'reference' => 'CTR-2026-1234',
+    'contract_no' => 'CTR-2026-1234',
     'price' => '500000',
 ]);
 
 $record = $vault->resolve($support, $token);
 echo $record->read('supplier')->value, PHP_EOL;          // Example Ltd.
-echo $record->read('reference')->value, PHP_EOL;         // ****1234
+echo $record->reference()?->value, PHP_EOL;             // ****1234
 echo $record->read('price')->disclosure->name, PHP_EOL;  // Denied
 ```
 
-Each field returns a [DisclosureValue](src/Core/Record/DisclosureValue.php). Check `disclosure` and `state` before interpreting a null `value`. A field can be present with a null value, missing from an older record, or unavailable because the policy hides its existence.
+Here `$schema->referenceKey` holds the field name `contract_no`. Calling `reference()` returns the same [DisclosureValue](src/Core/Record/DisclosureValue.php) as `read('contract_no')`, including masked or denied results. Only a schema with `referenceKey: null` makes `reference()` return `null`.
+
+Check `disclosure` and `state` before interpreting a null `value`. A field can be present with a null value, missing from an older record, or unavailable because the policy hides its existence.
 
 ## Working with tokens through Vault
 
@@ -130,8 +142,8 @@ Each field returns a [DisclosureValue](src/Core/Record/DisclosureValue.php). Che
 |---|---|
 | `issue()` | Stores an immutable encrypted record with any configured index entries and returns its token. |
 | `issueWithAnchor()` | Issues a token permanently bound to one active `TokenAnchor`. Failure never creates a standalone token. |
-| `resolve()` | Looks up a token, checks access and returns a `Record`. |
-| `resolveMany()` | Preserves input order and duplicates. A missing, revoked or denied record fails the entire call. |
+| `resolve()` | Looks up a token, checks access and returns a `ProtectedRecord`. |
+| `resolveMany()` | Returns a list of `ProtectedRecord` objects in input order, preserving duplicates. A missing, revoked or denied record fails the entire call. |
 | `revoke()` | Prevents future resolution and search without deleting the record. |
 | `erase()` | Removes the token, payload and index entries from the active database, including for a revoked record. |
 
@@ -172,31 +184,45 @@ $vault = new Vault($store, $schema, $policy, $keys);
 $manager = new AccessContext('manager');
 $anchor = $anchors->create($manager);
 $token = $vault->issueWithAnchor(new AccessContext('writer'), $anchor, [
-    'supplier' => 'Example Ltd.', 'reference' => 'CTR-2026-5678', 'price' => null,
+    'supplier' => 'Example Ltd.', 'contract_no' => 'CTR-2026-5678', 'price' => null,
 ]);
 $anchors->revoke($manager, $anchor);
 ```
 
 Revocation is permanent. Each retry checks permission and keeps the first revocation time. Mark revocation complete only when `revoke()` succeeds. If a transient write conflict occurs, for example with another SQLite writer, retry with the same anchor.
 
-If an anchor is revoked or missing, new issuance under it and resolution of its tokens fail. A single affected token fails the entire `resolveMany()` call. Searches omit those records. Previously returned `Record` objects keep their permissions.
+If an anchor is revoked or missing, new issuance under it and resolution of its tokens fail. A single affected token fails the entire `resolveMany()` call. Searches omit those records. Previously returned `ProtectedRecord` objects keep their permissions.
 
 Revocation leaves ciphertext, indexes and individual token states intact. Keep the tokens for individually authorized `Vault::revoke()` or `Vault::erase()` calls, which remain available after anchor revocation. There is no automatic bulk erasure or key destruction.
 
 ## Finding records through VaultSearch
 
-`VaultSearch::searchExact()` finds exact matches on a string field configured with a blind index and returns a list of `Record` objects the caller may resolve.
+`VaultSearch::searchExact()` finds exact matches on a string field configured with a blind index and returns a list of authorized `ProtectedRecord` objects.
 
-Search is opt-in. To enable it, apply migration 002, add `blindIndexes: ['reference']` to the [Schema](src/Core/Record/Schema.php) constructor on every writer, and supply a [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) with a separate, stable 32-byte key.
+A reference key has no automatic index. To enable supplier search as in the demo, apply migration 002, add `blindIndexes: ['supplier']` to the [Schema](src/Core/Record/Schema.php) constructor on every writer, and supply a [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) with a separate, stable 32-byte key.
 
-Configure the search with the same indexed schema, store configuration, keys and payload format as the issuing `Vault`.
+Append this block to the SQLite demo to look up a contract by supplier. The application uses the contract number only when it is fully disclosed and present. The business database checks ownership separately. Multiple protected records may share a reference, so the application manages uniqueness and referential integrity.
 
 ```php
+$business = new PDO('sqlite::memory:');
+$business->exec('CREATE TABLE contracts (number TEXT PRIMARY KEY, owner TEXT, status TEXT)');
+$business->exec("INSERT INTO contracts VALUES ('CTR-2026-1234', 'billing', 'Active')");
+$find = $business->prepare('SELECT status FROM contracts WHERE number = ? AND owner = ?');
+
+$billing = new AccessContext('billing');
 $search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
-$records = $search->searchExact($support, 'reference', 'CTR-2026-1234');
+foreach ($search->searchExact($billing, 'supplier', 'Example Ltd.') as $record) {
+    $reference = $record->reference();
+    if ($reference?->disclosure === Disclosure::Full && $reference->value !== null) {
+        $find->execute([$reference->value, $billing->subjectId]);
+        if (($status = $find->fetchColumn()) !== false) {
+            echo $status, PHP_EOL;  // Active
+        }
+    }
+}
 ```
 
-The demo grants no search permission. The [authorizer](src/Core/Authorization/VaultAuthorizer.php) must grant `Operation::Search` with `Disclosure::Full` on the requested field, first for the schema (null record ID) and then for each candidate. `Operation::Resolve` separately controls access to each candidate and the disclosure of its fields. `VaultSearch` decrypts candidates that pass both checks and verifies the exact value before returning matches.
+Use the same indexed schema, store configuration, keys and payload format as the issuing `Vault`. The [authorizer](src/Core/Authorization/VaultAuthorizer.php) must grant `Operation::Search` with `Disclosure::Full` on the requested field, first for the schema (null record ID) and then for each candidate. `Operation::Resolve` separately controls access to each candidate and the disclosure of its fields. `VaultSearch` decrypts candidates that pass both checks and verifies the exact value before returning matches.
 
 The PDO stores buffer encrypted candidates before the first row-level check. Memory use grows with the candidate set. A search already in progress can finish with those rows. Later operations on the same dedicated connection see committed revocations and erasures. Keep unrelated SQL cursors off this connection.
 
@@ -204,13 +230,27 @@ Equal values in the same indexed field produce equal tags, revealing their frequ
 
 ## Using TypedVault and VaultDTO in your domain
 
-The address example uses [AddressVault](example/AddressVault.php) as its TypedVault. It takes the request's `AccessContext` at creation. When the caller invokes `resolve($token)`, it passes the bound context to `Vault::resolve()` and wraps the resulting `Record` in an [Address](example/Address.php) VaultDTO. The `Address` property `postalCode` reads `postal_code` from the record and returns its `DisclosureValue`.
+The address example uses [AddressVault](example/AddressVault.php) as its TypedVault. It takes the request's `AccessContext` at creation. When the caller invokes `resolve($token)`, it passes the bound context to `Vault::resolve()` and wraps the resulting `ProtectedRecord` in an [Address](example/Address.php) VaultDTO. The `Address` property `postalCode` reads `postal_code` from the record and returns its `DisclosureValue`.
 
-To add postal code search, define `findByPostalCode()` on your TypedVault. Pass its bound context and the postal code to `VaultSearch::searchExact()`, then wrap each returned `Record` in an `Address`.
+To add postal code search, define `findByPostalCode()` on your TypedVault. Pass its bound context and the postal code to `VaultSearch::searchExact()`, then wrap each returned `ProtectedRecord` in an `Address`.
 
 You can use a VaultDTO as part of a domain model or map its disclosed fields to your own value object. TypedVault and VaultDTO require no common base class.
 
 Keep resolved records and their wrappers within the current request or job. A property read can throw `VaultException` if decryption fails.
+
+## Migrating to ProtectedRecord
+
+Two **breaking changes** affect callers. Update imports and type hints for `resolve()`, `resolveMany()` and `searchExact()`. Add `referenceKey` as the required third `Schema` argument, before `masks` and `blindIndexes`.
+
+```diff
+-use Azukari\Core\Record\Record;
++use Azukari\Core\Record\ProtectedRecord;
+
+-$schema = new Schema('member', ['phone' => false], blindIndexes: ['phone']);
++$schema = new Schema('member', ['phone' => false], referenceKey: null, blindIndexes: ['phone']);
+```
+
+If existing payloads have no identifier, use `referenceKey: null` as in [AddressVault](example/AddressVault.php). If they already contain a required field such as `member_id`, set `referenceKey: 'member_id'`. Older payloads missing a newly designated field yield `ValueState::Missing` when fully disclosed. No database or payload format change is required. The Vault still stores only a token HMAC.
 
 ## Storage and configuration
 
