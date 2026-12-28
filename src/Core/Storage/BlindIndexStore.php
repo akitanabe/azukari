@@ -25,6 +25,10 @@ interface BlindIndexStore extends VaultStore
         array $tags = [],
     ): void;
 
-    /** @return iterable<StoredRecord> Active candidates for this schema, ordered by ID. */
+    /**
+     * Fetch bounded batches in ascending ID order, excluding revoked tokens and anchors
+     * as of each fetch. Do not hold a read snapshot across batches.
+     * @return iterable<StoredRecord>
+     */
     public function candidates(#[SensitiveParameter] string $tag): iterable;
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Azukari\Core\Cryptography\BlindIndex;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\VaultException;
 
 it('indexes empty strings but skips null and unconfigured fields', function (): void {
@@ -12,7 +13,7 @@ it('indexes empty strings but skips null and unconfigured fields', function (): 
         'address',
         ['city' => false, 'building' => true, 'street' => false],
         referenceKey: null,
-        blindIndexes: ['building', 'city'],
+        blindIndexes: [SearchIndex::exact('building'), SearchIndex::exact('city')],
     );
 
     expect(BlindIndex::tags($key, $schema, [

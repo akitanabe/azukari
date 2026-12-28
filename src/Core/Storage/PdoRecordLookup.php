@@ -45,28 +45,6 @@ trait PdoRecordLookup
         return $records;
     }
 
-    public function candidates(#[SensitiveParameter] string $tag): iterable
-    {
-        $tokens = $this->tokenSource();
-        $statement = $this->execute(
-            "SELECT t.id AS id, t.revoked_at AS revoked_at, p.payload AS payload,
-                    p.key_version AS key_version, p.format_version AS format_version
-             FROM vault_blind_indexes AS i
-             JOIN {$tokens} AS t ON t.id = i.vault_id
-             JOIN {$this->payloadTable} AS p ON p.vault_id = t.id
-             WHERE i.tag = ? AND t.schema_name = ? AND t.revoked_at IS NULL ORDER BY t.id",
-            [$tag, $this->schema->name],
-        );
-        // Finish the SELECT before callbacks can reuse this connection. An open SQLite
-        // cursor can otherwise retain a snapshot even when inTransaction() is false.
-        $candidates = [];
-        while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
-            $candidates[] = self::storedRecord($row);
-        }
-
-        yield from $candidates;
-    }
-
     private function tokenSource(): string
     {
         // Treating a missing anchor table as a pre-003 schema would bypass revocation.

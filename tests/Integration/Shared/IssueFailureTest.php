@@ -143,7 +143,7 @@ it('publishes new versions and search entries only on commit without changing ea
     ];
     $before = $rows();
     $assertOldVisible = function () use ($observer, $old): void {
-        $matches = indexed_vault_search($observer)->searchExact($this->admin, 'city', '東京');
+        $matches = iterator_to_array(indexed_vault_search($observer)->searchExact($this->admin, 'city', '東京'));
         expect(indexed_vault($observer)->resolve($this->admin, $old)->read('city')->value)
             ->toBe('東京')
             ->and($matches)
@@ -180,7 +180,7 @@ it('publishes new versions and search entries only on commit without changing ea
         ->toBe($before)
         ->and($usage())
         ->toBe(array_filter(['data-1' => 1, 'data-2' => $charged]))
-        ->and($search->searchExact($this->admin, 'city', '大阪'))
+        ->and(iterator_to_array($search->searchExact($this->admin, 'city', '大阪')))
         ->toBe([]);
     $assertOldVisible();
 
@@ -194,7 +194,7 @@ it('publishes new versions and search entries only on commit without changing ea
         ->toBe(['data-1' => 1, 'data-2' => 2])
         ->and($reader->resolve($this->admin, $new)->read('city')->value)
         ->toBe('大阪')
-        ->and($search->searchExact($this->admin, 'city', '大阪')[0]->read('building')->value)
+        ->and($search->searchExact($this->admin, 'city', '大阪')->current()->read('building')->value)
         ->toBe('別館');
     $assertOldVisible();
 })->with([['reserve', 0], ['encrypt', 1], ['duplicate tag', 1]])->group('Azukari.Vault.IssueConsistency');

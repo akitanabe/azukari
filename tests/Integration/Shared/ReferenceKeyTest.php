@@ -10,6 +10,7 @@ use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\DisclosureValue;
 use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\Record\ValueState;
 use Azukari\Core\TokenAnchorManager;
 use Azukari\Core\Vault;
@@ -24,7 +25,7 @@ beforeEach(function (): void {
         ['city' => false, 'address_id' => false],
         referenceKey: 'address_id',
         masks: ['address_id' => static fn(string $id): string => $id[0] . '***'],
-        blindIndexes: ['city'],
+        blindIndexes: [SearchIndex::exact('city')],
     );
     $this->store = vault_store($this->pdo, $this->schema);
     $policy = $this->createStub(TokenAnchorAuthorizer::class);
@@ -66,7 +67,7 @@ it('shares the authorized field disclosure and decryption across reads of each p
 
     $single = $vault->resolve($this->admin, $token);
     [$batch] = $vault->resolveMany($this->admin, [$token]);
-    [$match] = $search->searchExact($this->admin, 'city', 'Tokyo');
+    $match = $search->searchExact($this->admin, 'city', 'Tokyo')->current();
     expect($reads)->toBe(1);
     foreach ([$single, $batch, $match] as $record) {
         expect($record)
@@ -102,18 +103,18 @@ it('does not create a search index for a reference key implicitly', function ():
 
     expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
         ->toBe(1)
-        ->and(fn() => $search->searchExact($this->admin, 'address_id', 'A123'))
+        ->and(fn() => $search->searchExact($this->admin, 'address_id', 'A123')->rewind())
         ->toThrow(VaultException::class);
 })->group('Azukari.Record.ReferenceKey', 'Azukari.Search.IndexSelection');
 
 it('allows duplicate references when explicitly indexed even with an empty field name', function (): void {
-    $schema = new Schema('address', ['' => false], referenceKey: '', blindIndexes: ['']);
+    $schema = new Schema('address', ['' => false], referenceKey: '', blindIndexes: [SearchIndex::exact('')]);
     $vault = new Vault($this->store, $schema, address_authorizer(), address_keys());
     $search = new VaultSearch($this->store, $schema, address_authorizer(), address_keys());
     $vault->issue($this->admin, ['' => 'A123']);
     $vault->issue($this->admin, ['' => 'A123']);
 
-    $matches = $search->searchExact($this->admin, '', 'A123');
+    $matches = iterator_to_array($search->searchExact($this->admin, '', 'A123'));
     expect($matches)->toHaveCount(2)->and($matches[0]->reference()->value)->toBe('A123');
 })->group('Azukari.Record.ReferenceKey');
 
@@ -123,7 +124,7 @@ it('applies individual and anchor revocation to new lookups while retaining earl
     $first = $this->addresses->issue($this->admin, $data);
     $second = $this->addresses->issueWithAnchor($this->admin, $anchor, $data);
     $search = new VaultSearch($this->store, $this->schema, address_authorizer(), address_keys());
-    $lookup = fn() => $search->searchExact($this->admin, 'city', 'Tokyo');
+    $lookup = fn() => iterator_to_array($search->searchExact($this->admin, 'city', 'Tokyo'));
     [$held, $sibling] = $this->addresses->resolveMany(new AccessContext('operator'), [$first, $second]);
     expect($lookup())->toHaveCount(2);
 

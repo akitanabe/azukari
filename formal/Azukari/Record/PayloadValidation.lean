@@ -95,7 +95,7 @@ theorem visit_succeeds_iff (q : Query) (unique : q.fields.Nodup) (nullable : Str
     CallsSucceed q row.1 row.2 ↔
       (Granted g → ∃ input, decoded = some input ∧ (Matches input q → ValidPayload q.fields nullable input)) := by
   cases decoded <;>
-    simp [attempt, CallsSucceed, Qualifies, Eligible, Granted, field_match_iff, valid_payload_iff _ unique]
+    simp [attempt, CallsSucceed, ReachedCallsSucceed, Qualifies, Eligible, Granted, field_match_iff, valid_payload_iff _ unique]
   simp [ExactMatch]
 
 theorem malformed_aborts_search (q : Query) (unique : q.fields.Nodup) (nullable : String → Bool)
@@ -107,7 +107,7 @@ theorem malformed_aborts_search (q : Query) (unique : q.fields.Nodup) (nullable 
   obtain ⟨_, impossible, _⟩ := (visit_succeeds_iff q unique nullable g none).mp ok grant
   contradiction
 
-/-- A matching candidate with even one invalid field aborts the whole search.
+/-- A matching candidate with even one invalid field stops iteration.
     Neither the requested field nor the disclosure permissions restrict validation. -/
 theorem invalid_match_aborts (q : Query) (unique : q.fields.Nodup) (nullable : String → Bool)
     (g : RowGrants) (grant : Granted g) (input : FieldMap) (hit : Matches input q)

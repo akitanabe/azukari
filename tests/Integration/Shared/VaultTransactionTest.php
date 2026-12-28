@@ -73,8 +73,8 @@ it('rolls back an indexed issue without the index migration and permits a retry 
     $this->database->migrateIndexes($this->pdo);
     $writer->issue($this->admin, $data);
 
-    expect(indexed_vault_search($other)->searchExact($this->admin, 'city', '東京'))
-        ->toHaveCount(1)
+    expect(iterator_count(indexed_vault_search($other)->searchExact($this->admin, 'city', '東京')))
+        ->toBe(1)
         ->and((int) $other->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
         ->toBe(2);
 })->group('Azukari.Vault.Issue', 'Azukari.Storage.StorageConsistency', 'Azukari.Storage.EncryptionUsage');

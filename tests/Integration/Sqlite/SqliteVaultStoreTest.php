@@ -103,7 +103,7 @@ it('rolls back the entire issue if index insertion fails', function (): void {
     foreach (['vault_tokens', 'address_vault', 'vault_blind_indexes'] as $table) {
         expect((int) $this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn())->toBe(0);
     }
-    expect(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京'))->toBe([]);
+    expect(iterator_to_array(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京')))->toBe([]);
 })->group('Azukari.Search.SearchLifecycle');
 
 it('removes tags even when erasing through an unindexed SQLite connection', function (): void {
@@ -114,7 +114,7 @@ it('removes tags even when erasing through an unindexed SQLite connection', func
     address_vault($connection)->erase($this->admin, $token);
     expect((int) $this->pdo->query('SELECT COUNT(*) FROM vault_blind_indexes')->fetchColumn())
         ->toBe(0)
-        ->and(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京'))
+        ->and(iterator_to_array(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京')))
         ->toBe([]);
 })->group('Azukari.Search.SearchLifecycle');
 
@@ -165,8 +165,8 @@ it('keeps indexed writes atomic while retaining charges for failed attempts', fu
         ->toThrow(VaultException::class)
         ->and($snapshot())
         ->toBe([1, 1, 2, 2])
-        ->and(indexed_vault_search($observer)->searchExact($this->admin, 'building', '本館'))
-        ->toHaveCount(1);
+        ->and(iterator_count(indexed_vault_search($observer)->searchExact($this->admin, 'building', '本館')))
+        ->toBe(1);
 
     $this->pdo->exec('DROP TRIGGER reject_token_delete');
     $vault->erase($this->admin, $token);
@@ -204,8 +204,8 @@ it('preserves the record and its indexes across rejected or rolled back mutation
         ->toBe($active)
         ->and($reader->resolve($this->admin, $token)->read('city')->value)
         ->toBe('東京')
-        ->and($search->searchExact($this->admin, 'city', '東京'))
-        ->toHaveCount(1);
+        ->and(iterator_count($search->searchExact($this->admin, 'city', '東京')))
+        ->toBe(1);
 
     $this->pdo->exec('DROP TRIGGER reject_revoke');
     $writer->revoke($this->admin, $token);
@@ -236,7 +236,7 @@ it('preserves the record and its indexes across rejected or rolled back mutation
         ->toBe($revoked)
         ->and(fn() => $reader->resolve($this->admin, $token))
         ->toThrow(VaultException::class)
-        ->and($search->searchExact($this->admin, 'city', '東京'))
+        ->and(iterator_to_array($search->searchExact($this->admin, 'city', '東京')))
         ->toBe([]);
 
     $this->pdo->exec('DROP TRIGGER reject_erase');

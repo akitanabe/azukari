@@ -12,6 +12,8 @@ def ValidSchemaName (name : List UInt8) : Prop :=
 def ObjectFields (fields : List String) : Prop :=
   fields ≠ [] ∧ ∀ f ∈ fields, f.toList.head? ≠ some '\x00'
 
+/-- Index lists project one search mode at a time. Search.AffixIndex
+    checks uniqueness across field/mode pairs and validates the lengths. -/
 def ValidSchema (name : List UInt8) (fields indexes : List String) : Prop :=
   (ValidSchemaName name ∧ ObjectFields fields) ∧ indexes.Nodup ∧ indexes ⊆ fields
 

@@ -5,15 +5,16 @@ declare(strict_types=1);
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\DisclosureValue;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\Record\ValueState;
 use Azukari\Core\VaultException;
 
-it('requires each blind index to name a distinct schema field', function (array $indexes): void {
+it('requires each exact index to name a distinct schema field', function (array $indexes): void {
     expect(fn() => new Schema('address', ['city' => false], referenceKey: null, blindIndexes: $indexes))
         ->toThrow(VaultException::class);
 })->with([
-    'unknown field' => [['country']],
-    'duplicate field' => [['city', 'city']],
+    'unknown field' => [[SearchIndex::exact('country')]],
+    'duplicate field' => [[SearchIndex::exact('city'), SearchIndex::exact('city')]],
 ])->group('Azukari.Record.SchemaValidity');
 
 it('normalizes fields in schema order and preserves explicit nulls', function (): void {

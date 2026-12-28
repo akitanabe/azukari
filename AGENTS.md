@@ -9,7 +9,7 @@ Azukari is a PHP library for storing and selectively disclosing confidential rec
 Keep these responsibilities separate. Azukari provides `Vault` and `VaultSearch`. Applications define TypedVault and VaultDTO.
 
 - **Vault** issues, resolves, revokes, and erases records through tokens. At issuance, it stores configured search index entries with the record.
-- **VaultSearch** checks search permission, verifies exact matches on indexed fields, and returns authorized `ProtectedRecord` objects.
+- **VaultSearch** checks search permission, verifies exact, prefix and suffix matches on indexed fields, and streams authorized `ProtectedRecord` objects.
 - **TypedVault** binds the request's `AccessContext` and delegates domain operations such as `findByPostalCode()` to library APIs.
 - **VaultDTO** exposes `ProtectedRecord` fields under domain names and conveys each field's value and disclosure state through `DisclosureValue`.
 
@@ -21,7 +21,7 @@ Choose module boundaries, proof techniques, work order, and internal refactors i
 
 ## Development Commands
 
-Use PHP 8.5 or later with Composer, OpenSSL, PDO, and PDO SQLite. The dev container in `.devcontainer/` also provides a MySQL service for integration testing.
+Use PHP 8.5 or later with Composer, mbstring, OpenSSL, PDO, and PDO SQLite. The dev container in `.devcontainer/` also provides a MySQL service for integration testing.
 
 - `composer install` installs dependencies and development tools.
 - `vendor/bin/pest` runs the test suite. Select a suite with `--testsuite=Unit` or `--testsuite=Integration`. Run `vendor/bin/pest --testsuite=Integration` with `VAULT_MYSQL_TEST_DSN` unset to run all SQLite tests and skip MySQL.

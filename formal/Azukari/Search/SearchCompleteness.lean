@@ -5,7 +5,7 @@ namespace Azukari.Search
 
 open Azukari.Authorization Azukari.Record Azukari.Vault
 
-/-- VaultSearch::find on one stable snapshot. Assume successful operations as in
+/-- VaultSearch::search on one stable snapshot. Assume successful operations as in
     SearchExact, the store's unique ID and (tag, ID) constraints, and the same
     ID ordering as the database. The tag function fixes the schema and index key. -/
 structure IndexedQuery where
@@ -103,8 +103,8 @@ theorem search_complete (db : List Row) (unique : (db.map TokenEntry.id).Nodup)
   · simp [searchExact, (can_start_search_iff ..).mpr allowed, List.filter_map,
       List.map_map, hits, Function.comp_def, candidate]
 
-/-- Any successful public call on this snapshot yields the complete list.
-    External failures are handled by runSearch and cannot yield a partial list. -/
+/-- Full iteration yields the complete list when the candidate set remains
+    stable across fetches. StreamingSearch also covers changing snapshots. -/
 theorem successful_search_complete (db : List Row) (unique : (db.map TokenEntry.id).Nodup)
     (complete : ∀ r ∈ db, s.Indexed r) (calls : SearchCalls) (attempts : Attempts)
     (source : attempts.map Prod.fst = (s.candidates db).map s.candidate)

@@ -6,7 +6,7 @@ namespace Azukari.Search.AuthorizedSearch
 open Azukari.Authorization Azukari.Authorization.RequestConsistency Azukari.Record Azukari.Vault
 
 /-!
-VaultSearch::find on the snapshot and complete indexes of SearchCompleteness.
+VaultSearch::search on the snapshot and complete indexes of SearchCompleteness.
 Each ID occurs at most once. The authorizer supplies the decisions observed
 at the relevant calls. Search and Resolve have distinct request shapes.
 Failures are external outcomes and need only succeed for calls reached.
