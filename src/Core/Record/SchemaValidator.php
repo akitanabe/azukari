@@ -11,9 +11,10 @@ final class SchemaValidator
 {
     /**
      * @param array<array-key, bool> $nullable
-     * @param list<string> $blindIndexes
+     * @param array<array-key, mixed> $blindIndexes
+     * @return array<string, array<string, SearchIndex>>
      */
-    public static function validate(string $name, array $nullable, ?string $referenceKey, array $blindIndexes): void
+    public static function validate(string $name, array $nullable, ?string $referenceKey, array $blindIndexes): array
     {
         $fields = array_keys($nullable);
         if (preg_match('/\A[a-z][a-z0-9_]*\z/', $name) !== 1 || $fields === []) {
@@ -31,8 +32,21 @@ final class SchemaValidator
             throw new VaultException();
         }
 
-        if (count(array_intersect($fields, $blindIndexes)) !== count($blindIndexes)) {
+        if (!array_is_list($blindIndexes)) {
             throw new VaultException();
         }
+        $indexes = [];
+        foreach ($blindIndexes as $index) {
+            if (
+                !$index instanceof SearchIndex
+                || !array_key_exists($index->field, $nullable)
+                || ($indexes[$index->field][$index->mode->name] ?? null) !== null
+            ) {
+                throw new VaultException();
+            }
+            $indexes[$index->field][$index->mode->name] = $index;
+        }
+
+        return $indexes;
     }
 }

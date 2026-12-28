@@ -79,7 +79,7 @@ private theorem visit_iff (unique : scope.fields.Nodup) (r : Row)
   simp only [← decode_eq_some_iff]
   cases opened : decode rt scope.schema r.id (db.versions r.id) (src.get r.id) with
   | none =>
-    simp [CallsSucceed, IndexedQuery.candidate, Qualifies, Eligible, Granted]
+    simp [CallsSucceed, ReachedCallsSucceed, IndexedQuery.candidate, Qualifies, Eligible, Granted]
     intro denied find grant
     rw [denied find] at grant
     contradiction
@@ -103,7 +103,7 @@ private theorem completes_iff (unique : scope.fields.Nodup) (start : SearchCalls
   exact forall_congr' fun r => forall_congr' fun mem =>
     visit_iff scope p q tag db src rt nullable unique r mem
 
-/-- Any failed visit aborts the entire result, even after earlier matches. -/
+/-- A failed visit prevents full collection, even after earlier yields. -/
 theorem search_failure_iff (unique : scope.fields.Nodup) (start : SearchCalls) :
     search scope p q tag db src rt nullable start = none ↔
       ¬Ready scope p q tag db src rt nullable start := by

@@ -9,7 +9,8 @@ namespace Azukari.Storage.GuardedOperations
 open Azukari.Authorization Azukari.Vault Azukari.Search
 
 /-!
-Vault and VaultSearch call requireOutsideTransaction before each public operation.
+Vault calls requireOutsideTransaction on entry. VaultSearch checks on first
+advance because transaction state may change after creating the generator.
 Assume a compatible connection that reports transaction state accurately. Use the
 same snapshots, policy outcomes and write budgets as the individual operations.
 Read inputs describe what a lookup would observe if entered. The state here covers

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Azukari\Core\Authorization\AccessContext;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\Vault;
 use Azukari\Core\VaultException;
 use Azukari\Core\VaultSearch;
@@ -41,23 +42,23 @@ it('keeps the original nullability rules when issuing records', function (): voi
 
 it('keeps the original index list for both issuance and search', function (): void {
     $this->database->migrateIndexes($this->pdo);
-    $index = 'building';
+    $index = SearchIndex::exact('building');
     $schema = new Schema(
         'address',
         ['city' => false, 'street' => false, 'building' => false],
         referenceKey: null,
-        blindIndexes: [&$index, 'city'],
+        blindIndexes: [&$index, SearchIndex::exact('city')],
     );
     $store = vault_store($this->pdo, $schema);
     $vault = new Vault($store, $schema, address_authorizer(), address_keys());
     $search = new VaultSearch($store, $schema, address_authorizer(), address_keys());
 
-    $index = 'street';
+    $index = SearchIndex::exact('street');
     $vault->issue($this->admin, ['city' => '東京', 'street' => '駅前', 'building' => 'A']);
     expect($schema->blindIndexes)
-        ->toBe(['building', 'city'])
-        ->and($search->searchExact($this->admin, 'building', 'A'))
-        ->toHaveCount(1)
-        ->and(fn() => $search->searchExact($this->admin, 'street', '駅前'))
+        ->toEqual([SearchIndex::exact('building'), SearchIndex::exact('city')])
+        ->and(iterator_count($search->searchExact($this->admin, 'building', 'A')))
+        ->toBe(1)
+        ->and(fn() => $search->searchExact($this->admin, 'street', '駅前')->rewind())
         ->toThrow(VaultException::class);
 })->group('Azukari.Record.SchemaSnapshot');

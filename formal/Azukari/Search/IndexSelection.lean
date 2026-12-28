@@ -5,7 +5,7 @@ namespace Azukari.Search
 
 open Azukari.Record
 
-/-- Inputs to tag generation in BlindIndex::tags. Vault::issue supplies a normalized
+/-- Exact-index inputs to BlindIndex::tags. Vault::issue supplies a normalized
     payload with all fields present. A null field contributes no entry. -/
 def Indexable (indexes : List String) (payload : String → StoredField)
     (field : String) (value : List UInt8) : Prop :=

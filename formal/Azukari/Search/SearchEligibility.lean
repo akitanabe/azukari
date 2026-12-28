@@ -4,7 +4,7 @@ namespace Azukari.Search
 
 open Azukari.Authorization
 
-/-- VaultSearch::find checks the configured fields and the schema-level decision
+/-- VaultSearch::search checks the configured fields and the schema-level decision
     before fetching any candidates, even when no record matches. -/
 def SearchEligible (indexes : List String) (field : String)
     (allowed : Bool) (permission : Option Disclosure) : Prop :=

@@ -7,7 +7,7 @@ namespace Azukari.Search
 
 open Azukari.Authorization Azukari.Record
 
-/-- Selection and projection in VaultSearch::find for a configured schema.
+/-- Selection and projection in VaultSearch::search for a configured schema.
     Assume tag generation (including UTF-8 encoding), ordered candidate retrieval,
     policy calls, decryption, validation and masking succeed when needed.
     SearchFailure models exceptions. No index completeness assumption. -/

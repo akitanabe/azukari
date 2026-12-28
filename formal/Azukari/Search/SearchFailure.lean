@@ -6,7 +6,7 @@ namespace Azukari.Search
 
 open Azukari.Storage Azukari.Record Azukari.Authorization
 
-/-- Conditions at VaultSearch::searchExact. The field and schema names are
+/-- Conditions at first advance of VaultSearch::searchExact. The field and schema names are
     encodable. tagOK covers key acquisition and other tag failures. storeOK
     includes failure while iterating, even after receiving a valid prefix. -/
 structure SearchCalls where
@@ -46,8 +46,8 @@ private def scan (q : Query) : Attempts → Option (List ProjectedRecord)
     return if keep then discloseRecord q.fields row.payload row.permissions q.masks :: tail
       else tail
 
-/-- None denotes VaultException. A successful empty list is distinguishable
-    from any failure. No partial results escape a failed iteration. -/
+/-- Models full collection. None denotes VaultException during iteration.
+    StreamingSearch tracks any results yielded before the failure. -/
 def runSearch (q : Query) (c : SearchCalls) (rows : Attempts) : Option (List ProjectedRecord) :=
   if prepareSearch q c && c.storeOK then scan q rows else none
 

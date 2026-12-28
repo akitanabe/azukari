@@ -44,11 +44,11 @@ it('authorizes each operation with the caller, record and ordered fields it addr
 
     $vault->resolve($reader, $a);
     $vault->resolveMany($reader, [$b, $a, $b]);
-    expect($search->searchExact($reader, 'building', 'B'))->toHaveCount(1);
+    expect(iterator_count($search->searchExact($reader, 'building', 'B')))->toBe(1);
 
     $policy->deniedId = $idA;
     expect(fn() => $vault->resolveMany($reader, [$a, $b]))->toThrow(VaultException::class);
-    expect($search->searchExact($reader, 'city', '東京'))->toBe([]);
+    expect(iterator_to_array($search->searchExact($reader, 'city', '東京')))->toBe([]);
     $vault->revoke($this->admin, $b);
     $vault->erase($this->admin, $b);
 
@@ -111,7 +111,9 @@ it('returns each authorized ID in order using its own Resolve fields for the sam
             }
             return new AccessDecision($id !== $deny, $fields);
         });
-    $matches = indexed_vault_search($this->database->connect(), $policy)->searchExact($reader, 'city', '東京');
+    $stream = indexed_vault_search($this->database->connect(), $policy)->searchExact($reader, 'city', '東京');
+    expect($seen)->toBe([]);
+    $matches = iterator_to_array($stream);
     $find = static fn(?string $id): array => [$reader, Operation::Search, 'address', $id, ['city']];
     $read = static fn(string $id): array => [$reader, Operation::Resolve, 'address', $id, ['city', 'building']];
     expect($seen)->toBe([
@@ -138,4 +140,5 @@ it('returns each authorized ID in order using its own Resolve fields for the sam
     'Azukari.Search.AuthorizedSearch',
     'Azukari.Authorization.RequestConsistency',
     'Azukari.Search.SearchCompleteness',
+    'Azukari.Search.StreamingSearch',
 );

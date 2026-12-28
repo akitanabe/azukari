@@ -15,7 +15,7 @@ beforeEach(function (): void {
 })->with('databases');
 
 it('charges one attempt and exposes the committed record through both lookup and search', function (): void {
-    $matches = $this->search->searchExact($this->admin, 'city', '東京');
+    $matches = iterator_to_array($this->search->searchExact($this->admin, 'city', '東京'));
 
     expect((int) $this->other->query('SELECT attempts FROM vault_encryption_usage')->fetchColumn())
         ->toBe(1)
@@ -84,10 +84,10 @@ it('retains only the reservation when a token hash is already taken', function (
         ->toBe(2)
         ->and($rows())
         ->toBe($before)
-        ->and($this->search->searchExact($this->admin, 'city', '大阪'))
+        ->and(iterator_to_array($this->search->searchExact($this->admin, 'city', '大阪')))
         ->toBe([])
-        ->and($this->search->searchExact($this->admin, 'city', '東京'))
-        ->toHaveCount($expectedHits);
+        ->and(iterator_count($this->search->searchExact($this->admin, 'city', '東京')))
+        ->toBe($expectedHits);
 
     $lookup = fn() => indexed_vault($this->other)->resolve($this->admin, $this->token);
     if ($state === 'active') {
@@ -110,7 +110,7 @@ it('keeps lookup, batch and search consistent across failed and committed writes
         ->and(fn() => $this->indexed->resolveMany($this->admin, [$other, $this->token, $other]))
         ->toThrow(VaultException::class);
 
-    $matches = $this->search->searchExact($this->admin, 'city', '東京');
+    $matches = iterator_to_array($this->search->searchExact($this->admin, 'city', '東京'));
     expect($matches)
         ->toHaveCount(1)
         ->and($matches[0]->read('building'))
@@ -118,7 +118,7 @@ it('keeps lookup, batch and search consistent across failed and committed writes
 
     $this->indexed->erase($this->admin, $other);
     $next = $this->indexed->issue($this->admin, ['city' => '東京', 'building' => '新館']);
-    $matches = $this->search->searchExact($this->admin, 'city', '東京');
+    $matches = iterator_to_array($this->search->searchExact($this->admin, 'city', '東京'));
     expect($matches)
         ->toHaveCount(1)
         ->and($matches[0]->read('building')->value)

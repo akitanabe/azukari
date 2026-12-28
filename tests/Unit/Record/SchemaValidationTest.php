@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\Record\ValueState;
 use Azukari\Core\VaultException;
 
@@ -13,8 +14,8 @@ it('accepts distinct indexes on declared fields in any order', function (string 
     expect($schema->blindIndexes)->toBe($indexes);
 })->with([
     'no index' => ['a', []],
-    'subset' => ['address', ['building']],
-    'reverse order' => ['a_z09', ['building', 'city']],
+    'subset' => ['address', [SearchIndex::exact('building')]],
+    'reverse order' => ['a_z09', [SearchIndex::exact('building'), SearchIndex::exact('city')]],
 ])->group('Azukari.Record.SchemaValidity');
 
 it('rejects invalid schema names and unknown or repeated indexes', function (string $name, array $indexes): void {
@@ -28,8 +29,8 @@ it('rejects invalid schema names and unknown or repeated indexes', function (str
     'punctuation' => ['a-b', []],
     'non-ASCII' => ['a市', []],
     'trailing newline' => ["a\n", []],
-    'unknown' => ['address', ['city', 'street']],
-    'repeated' => ['address', ['city', 'city']],
+    'unknown' => ['address', [SearchIndex::exact('city'), SearchIndex::exact('street')]],
+    'repeated' => ['address', [SearchIndex::exact('city'), SearchIndex::exact('city')]],
 ])->group('Azukari.Record.SchemaValidity');
 
 it('rejects empty field lists and invalid field names', function (array $fields, array $indexes): void {
@@ -38,11 +39,11 @@ it('rejects empty field lists and invalid field names', function (array $fields,
 })->with([
     'empty schema' => [[], []],
     'integer key' => [['city' => false, 7 => true], []],
-    'numeric key converted to integer' => [['0' => false], ['0']],
+    'numeric key converted to integer' => [['0' => false], [SearchIndex::exact('0')]],
     'leading NUL' => [["\0city" => false], []],
-    'indexed leading NUL' => [["\0city" => false], ["\0city"]],
+    'indexed leading NUL' => [["\0city" => false], [SearchIndex::exact("\0city")]],
     'invalid UTF-8' => [["city\xFF" => true], []],
-    'indexed invalid UTF-8' => [["city\xFF" => true], ["city\xFF"]],
+    'indexed invalid UTF-8' => [["city\xFF" => true], [SearchIndex::exact("city\xFF")]],
 ])->group('Azukari.Record.SchemaValidity');
 
 it('preserves strings and permitted nulls on issue and disclosure', function (array $nullable, ?string $value): void {

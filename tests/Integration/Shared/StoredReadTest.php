@@ -39,8 +39,8 @@ it('binds issuance, lazy loading and search to the same stored payload context',
     expect($contexts)->toBe([['encrypt', $context]]);
     expect($held->read('city')->value)
         ->toBe('東京')
-        ->and($search->searchExact($this->admin, 'city', '東京'))
-        ->toHaveCount(1)
+        ->and(iterator_count($search->searchExact($this->admin, 'city', '東京')))
+        ->toBe(1)
         ->and($contexts)
         ->toBe([['encrypt', $context], ['decrypt', $context], ['decrypt', $context]]);
 })->group('Azukari.Vault.StoredRead', 'Azukari.Vault.StoredSearch');
@@ -66,12 +66,12 @@ it('retries a missing historical key on the same reader and caches only successf
     $held = $vault->resolve($this->admin, $token);
     expect(fn() => $held->read('city'))
         ->toThrow(VaultException::class)
-        ->and(fn() => $search->searchExact($this->admin, 'city', '東京'))
+        ->and(fn() => $search->searchExact($this->admin, 'city', '東京')->rewind())
         ->toThrow(VaultException::class);
 
     $available['data-1'] = $original->dataKey('data-1');
     expect($held->read('city')->value)->toBe('東京');
-    $matches = $search->searchExact($this->admin, 'city', '東京');
+    $matches = iterator_to_array($search->searchExact($this->admin, 'city', '東京'));
     unset($available['data-1']);
     expect($matches)
         ->toHaveCount(1)

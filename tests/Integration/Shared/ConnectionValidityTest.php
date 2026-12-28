@@ -62,7 +62,7 @@ it('rechecks the connection before any operation can call the policy or change s
         fn() => $vault->resolveMany($this->admin, [$token]),
         fn() => $vault->revoke($this->admin, $token),
         fn() => $vault->erase($this->admin, $token),
-        fn() => $search->searchExact($this->admin, 'city', '東京'),
+        fn() => $search->searchExact($this->admin, 'city', '東京')->rewind(),
     ] as $call) {
         expect($call)->toThrow(VaultException::class);
     }
@@ -73,6 +73,6 @@ it('rechecks the connection before any operation can call the policy or change s
         ->toBe(1)
         ->and($writer->resolve($this->admin, $token)->read('city')->value)
         ->toBe('東京')
-        ->and(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京'))
-        ->toHaveCount(1);
+        ->and(iterator_count(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京')))
+        ->toBe(1);
 })->group('Azukari.Storage.ConnectionBoundary', 'Azukari.Storage.ConnectionValidity');

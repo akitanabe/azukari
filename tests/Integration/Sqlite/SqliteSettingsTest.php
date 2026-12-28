@@ -16,10 +16,10 @@ it('preserves lookup and search columns with SQLite column name pragmas', functi
         ->toBe('東京')
         ->and($vault->resolveMany($this->admin, [$token])[0]->read('city')->value)
         ->toBe('東京')
-        ->and($search->searchExact($this->admin, 'city', '東京')[0]->read('city')->value)
+        ->and($search->searchExact($this->admin, 'city', '東京')->current()->read('city')->value)
         ->toBe('東京');
     $vault->revoke($this->admin, $token);
-    expect($search->searchExact($this->admin, 'city', '東京'))->toBe([]);
+    expect(iterator_to_array($search->searchExact($this->admin, 'city', '東京')))->toBe([]);
 })->with([[0, 0], [1, 0], [1, 1]])->group('Azukari.Storage.SqliteSettings');
 
 it('reserves exactly one attempt per issue when SQLite reports change counts as rows', function (): void {

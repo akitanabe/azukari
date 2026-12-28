@@ -16,14 +16,17 @@ final readonly class Schema
     /** @var array<string, Closure(string): string> */
     private array $masks;
 
-    /** @var list<string> */
+    /** @var array<string, array<string, SearchIndex>> */
+    private array $indexesByField;
+
+    /** @var list<SearchIndex> */
     public array $blindIndexes;
 
     /**
      * @param non-empty-array<string, bool> $nullable Fields of this schema and whether each may be null.
      * @param ?string $referenceKey Non-nullable field identifying the business record, or null to omit the reference.
      * @param array<string, Closure(string): string> $masks Trusted transformations configured by the application.
-     * @param list<string> $blindIndexes Fields indexed for exact search on newly issued records.
+     * @param list<SearchIndex> $blindIndexes Indexes apply only to newly issued records.
      */
     public function __construct(
         public string $name,
@@ -35,8 +38,14 @@ final readonly class Schema
         // Copy each entry by value. A mask still owns any state captured by its closure.
         $this->nullable = array_map(static fn($flag) => $flag, $nullable);
         $this->masks = array_map(static fn($mask) => $mask, $masks);
-        $this->blindIndexes = array_map(static fn($field) => $field, $blindIndexes);
-        SchemaValidator::validate($name, $this->nullable, $referenceKey, $this->blindIndexes);
+        $this->blindIndexes = array_map(static fn($index) => $index, $blindIndexes);
+        $this->indexesByField = SchemaValidator::validate($name, $this->nullable, $referenceKey, $this->blindIndexes);
+    }
+
+    /** @internal */
+    public function indexFor(string $field, SearchMode $mode): SearchIndex
+    {
+        return $this->indexesByField[$field][$mode->name] ?? throw new VaultException();
     }
 
     /** @return list<string> */

@@ -23,7 +23,7 @@ it('lets a new read observe a committed change while an earlier search is paused
             return address_authorizer()->authorize($request);
         });
     $search = indexed_vault_search($this->pdo, $policy);
-    $pending = new Fiber(fn(): array => $search->searchExact($this->admin, 'city', '東京'));
+    $pending = new Fiber(fn(): array => iterator_to_array($search->searchExact($this->admin, 'city', '東京')));
     expect($pending->start())->toBe('candidate')->and($this->pdo->inTransaction())->toBeFalse();
 
     $writer->$change($this->admin, $token);
@@ -32,7 +32,7 @@ it('lets a new read observe a committed change while an earlier search is paused
         ->toThrow(VaultException::class)
         ->and(fn() => $reader->resolveMany($this->admin, [$token]))
         ->toThrow(VaultException::class)
-        ->and(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京'))
+        ->and(iterator_to_array(indexed_vault_search($this->pdo)->searchExact($this->admin, 'city', '東京')))
         ->toBe([]);
 
     $pending->resume();

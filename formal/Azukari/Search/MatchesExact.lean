@@ -4,7 +4,7 @@ namespace Azukari.Search
 
 open Azukari.Record
 
-/-- The final comparison in VaultSearch::find, after selecting the requested field. -/
+/-- The final comparison in VaultSearch::search, after selecting the requested field. -/
 def ExactMatch (field : StoredField) (query : List UInt8) : Prop :=
   field = .bytes query
 

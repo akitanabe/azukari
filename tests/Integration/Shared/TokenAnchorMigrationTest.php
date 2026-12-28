@@ -28,7 +28,7 @@ it('preserves pre-migration standalone data and applies revocation to new bindin
 
     $other = $this->database->connect();
     $reader = indexed_vault($other);
-    $matches = indexed_vault_search($other)->searchExact($this->admin, 'city', '東京');
+    $matches = iterator_to_array(indexed_vault_search($other)->searchExact($this->admin, 'city', '東京'));
     expect($reader->resolve($this->admin, $original)->read('building')->value)
         ->toBe('旧館')
         ->and(fn() => $reader->resolve($this->admin, $new))

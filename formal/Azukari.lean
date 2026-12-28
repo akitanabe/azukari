@@ -13,6 +13,7 @@ import Azukari.Record.ReaderLifecycle
 import Azukari.Record.ReferenceKey
 import Azukari.Record.SchemaSnapshot
 import Azukari.Record.SchemaValidity
+import Azukari.Search.AffixIndex
 import Azukari.Search.AuthorizedSearch
 import Azukari.Search.CandidateEligibility
 import Azukari.Search.DecryptionOrder
@@ -24,6 +25,7 @@ import Azukari.Search.SearchEligibility
 import Azukari.Search.SearchExact
 import Azukari.Search.SearchFailure
 import Azukari.Search.SearchLifecycle
+import Azukari.Search.StreamingSearch
 import Azukari.Storage.ConnectionBoundary
 import Azukari.Storage.ConnectionValidity
 import Azukari.Storage.EncryptionUsage

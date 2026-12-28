@@ -15,13 +15,22 @@ use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\ProtectedRecord;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
+use Azukari\Core\Record\SearchMode;
 use Azukari\Core\Record\VaultRecordReader;
 use Azukari\Core\Storage\BlindIndexStore;
+use Azukari\Core\Storage\VaultStore;
+use Generator;
 use SensitiveParameter;
+use Throwable;
 
 /**
  * Uses the indexed schema, store, keys and payload format configured on the writer.
  * Callers must obtain the access context from trusted authentication.
+ * Iteration checks schema and row Search grants (Full) and applies Resolve for disclosure.
+ * A later VaultException ends the stream without invalidating earlier results.
+ *
+ * @phpstan-import-type StoredRecord from VaultStore
  */
 final readonly class VaultSearch
 {
@@ -41,56 +50,80 @@ final readonly class VaultSearch
         $this->reader = new VaultRecordReader($schema, $keys, $cipher ?? new OpenSslPayloadCipher());
     }
 
-    /**
-     * Search one indexed string field by byte equality. Null and absent values never match.
-     * Search requires Full for the field at schema and row level. Resolve controls disclosure.
-     * @return list<ProtectedRecord> Authorized matches in internal ID order.
-     */
-    public function searchExact(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
+    /** @return Generator<int, ProtectedRecord> Byte-exact matches in internal ID order. */
+    public function searchExact(AccessContext $context, string $field, #[SensitiveParameter] string $value): Generator
     {
-        return VaultException::run(function () use ($context, $field, $value): array {
-            $this->store->requireOutsideTransaction();
-
-            return $this->find($context, $field, $value);
-        });
+        return $this->search($context, $field, SearchMode::Exact, $value);
     }
 
-    /** @return list<ProtectedRecord> */
-    private function find(AccessContext $context, string $field, #[SensitiveParameter] string $value): array
+    /** @return Generator<int, ProtectedRecord> Prefix matches in internal ID order. */
+    public function searchPrefix(AccessContext $context, string $field, #[SensitiveParameter] string $value): Generator
     {
-        if (!in_array($field, $this->schema->blindIndexes, strict: true) || !$this->canSearch($context, $field, null)) {
+        return $this->search($context, $field, SearchMode::Prefix, $value);
+    }
+
+    /** @return Generator<int, ProtectedRecord> Suffix matches in internal ID order. */
+    public function searchSuffix(AccessContext $context, string $field, #[SensitiveParameter] string $value): Generator
+    {
+        return $this->search($context, $field, SearchMode::Suffix, $value);
+    }
+
+    /** @return Generator<int, ProtectedRecord> */
+    private function search(
+        AccessContext $context,
+        string $field,
+        SearchMode $mode,
+        #[SensitiveParameter]
+        string $value,
+    ): Generator {
+        // Wrapping generator creation alone would leak failures raised during iteration.
+        try {
+            $this->store->requireOutsideTransaction();
+            $index = $this->schema->indexFor($field, $mode);
+            if (!$this->canSearch($context, $field, null)) {
+                throw new VaultException();
+            }
+            $tag = BlindIndex::lookup($this->keys->indexKey(), $this->schema->name, $index, $value);
+            foreach ($this->store->candidates($tag) as $row) {
+                if ($row['revoked_at'] !== null || !$this->canSearch($context, $field, $row['id'])) {
+                    continue;
+                }
+                $match = $this->matchRecord($context, $index, $value, $row);
+                if ($match !== null) {
+                    yield $match;
+                }
+            }
+        } catch (Throwable) {
             throw new VaultException();
         }
-        $tag = BlindIndex::tag($this->keys->indexKey(), $this->schema->name, $field, $value);
-        $matches = [];
-        foreach ($this->store->candidates($tag) as $row) {
-            if ($row['revoked_at'] !== null || !$this->canSearch($context, $field, $row['id'])) {
-                continue;
-            }
-            $decision = $this->authorizer->authorize(
-                new AccessRequest(
-                    $context,
-                    Operation::Resolve,
-                    $this->schema->name,
-                    $row['id'],
-                    $this->schema->fields(),
-                ),
-            );
-            if (!$decision->allowed) {
-                continue;
-            }
-            $values = $this->reader->decrypt($row);
-            if (($values[$field] ?? null) === $value) {
-                $matches[] = new ProtectedRecord(
-                    $row,
-                    $decision->fields,
-                    $this->reader,
-                    $this->schema->disclose($values, $decision->fields),
-                );
-            }
+    }
+
+    /** @param StoredRecord $row */
+    private function matchRecord(
+        AccessContext $context,
+        SearchIndex $index,
+        #[SensitiveParameter]
+        string $query,
+        #[SensitiveParameter]
+        array $row,
+    ): ?ProtectedRecord {
+        $decision = $this->authorizer->authorize(
+            new AccessRequest($context, Operation::Resolve, $this->schema->name, $row['id'], $this->schema->fields()),
+        );
+        if (!$decision->allowed) {
+            return null;
+        }
+        $values = $this->reader->decrypt($row);
+        if (!$index->mode->matches($values[$index->field] ?? null, $query)) {
+            return null;
         }
 
-        return $matches;
+        return new ProtectedRecord(
+            $row,
+            $decision->fields,
+            $this->reader,
+            $this->schema->disclose($values, $decision->fields),
+        );
     }
 
     private function canSearch(AccessContext $context, string $field, ?string $id): bool

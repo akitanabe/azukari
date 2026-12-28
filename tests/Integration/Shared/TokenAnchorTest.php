@@ -177,8 +177,8 @@ it('revokes across schemas while retaining ciphertext, indexes and all individua
         ->toBe(['C', 'A', 'B', 'A'])
         ->and($contacts->resolve($this->admin, $contact)->read('phone')->value)
         ->toBe('0123')
-        ->and($search->searchExact($this->admin, 'city', '東京'))
-        ->toHaveCount(3);
+        ->and(iterator_count($search->searchExact($this->admin, 'city', '東京')))
+        ->toBe(3);
 
     $rows = static fn(): array => [
         $other->query('SELECT * FROM vault_tokens ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
@@ -201,7 +201,7 @@ it('revokes across schemas while retaining ciphertext, indexes and all individua
         ->toBe('B')
         ->and($addresses->resolve($this->admin, $c)->read('building')->value)
         ->toBe('C');
-    $matches = $search->searchExact($this->admin, 'city', '東京');
+    $matches = iterator_to_array($search->searchExact($this->admin, 'city', '東京'));
     expect(array_map(fn($record) => $record->read('building')->value, $matches))->toEqualCanonicalizing(['B', 'C']);
 })->group('Azukari.Vault.TokenAnchor');
 
@@ -235,7 +235,7 @@ it('rejects dangling anchor references before per-record authorization or disclo
         ->toThrow(VaultException::class)
         ->and(fn() => $reader->resolveMany($this->admin, [$token]))
         ->toThrow(VaultException::class)
-        ->and($search->searchExact($this->admin, 'city', '東京'))
+        ->and(iterator_to_array($search->searchExact($this->admin, 'city', '東京')))
         ->toBe([])
         ->and($seen)
         ->toBe([[Operation::Search, null]]);
@@ -296,7 +296,7 @@ it('rolls back an incomplete indexed issue and allows a fresh attempt for the sa
 
     $this->database->migrateIndexes($this->pdo);
     $writer->issueWithAnchor($this->admin, $anchor, $data);
-    expect(indexed_vault_search($other)->searchExact($this->admin, 'city', '東京'))->toHaveCount(1);
+    expect(iterator_count(indexed_vault_search($other)->searchExact($this->admin, 'city', '東京')))->toBe(1);
 })->group('Azukari.Vault.TokenAnchor');
 
 it('rejects anchor commands in a caller transaction without rolling it back', function (): void {

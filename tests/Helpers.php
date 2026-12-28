@@ -14,6 +14,7 @@ use Azukari\Core\Cryptography\OpenSslPayloadCipher;
 use Azukari\Core\Cryptography\PayloadCipher;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\Storage\BlindIndexStore;
 use Azukari\Core\Storage\MysqlVaultStore;
 use Azukari\Core\Storage\SqliteVaultStore;
@@ -154,12 +155,10 @@ function indexed_vault_search(PDO $pdo, ?VaultAuthorizer $authorizer = null): Va
 
 function indexed_schema(): Schema
 {
-    return new Schema(
-        'address',
-        ['city' => false, 'building' => true],
-        referenceKey: null,
-        blindIndexes: ['city', 'building'],
-    );
+    return new Schema('address', ['city' => false, 'building' => true], referenceKey: null, blindIndexes: [
+        SearchIndex::exact('city'),
+        SearchIndex::exact('building'),
+    ]);
 }
 
 function vault_store(PDO $pdo, Schema $schema): BlindIndexStore

@@ -6,6 +6,7 @@ open Azukari.Authorization Azukari.Search Azukari.Vault
 
 /-- A PHP array entry may refer to a variable in caller state σ. An ordinary
     value is a constant function. Array keys and their order are fixed.
+    Index entries project the exact fields of the immutable definitions.
     Capturing a mask fixes the chosen closure. Changes to state inside the
     closure are outside this model. -/
 structure Inputs (σ : Type) where

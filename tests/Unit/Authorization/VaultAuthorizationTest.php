@@ -51,7 +51,8 @@ it('checks full permission for the requested field before fetching search candid
         ->willReturn($decision);
     $search = new VaultSearch($store, indexed_schema(), $policy, address_keys());
 
-    expect(fn() => $search->searchExact($context, 'city', '東京'))->toThrow(VaultException::class);
+    $matches = $search->searchExact($context, 'city', '東京');
+    expect($matches->rewind(...))->toThrow(VaultException::class);
 })->with([
     'operation denied' => new AccessDecision(false, ['city' => Disclosure::Full]),
     'field omitted' => new AccessDecision(true),
@@ -62,6 +63,7 @@ it('checks full permission for the requested field before fetching search candid
     'Azukari.Authorization.CanSearch',
     'Azukari.Authorization.RequestConsistency',
     'Azukari.Search.SearchEligibility',
+    'Azukari.Search.StreamingSearch',
 );
 
 it('allows a search with full permission for just the selected field', function (): void {
@@ -72,5 +74,6 @@ it('allows a search with full permission for just the selected field', function 
     $policy->method('authorize')->willReturn(new AccessDecision(true, ['city' => Disclosure::Full]));
     $search = new VaultSearch($store, indexed_schema(), $policy, address_keys());
 
-    expect($search->searchExact(new AccessContext('operator'), 'city', '東京'))->toBe([]);
+    $matches = $search->searchExact(new AccessContext('operator'), 'city', '東京');
+    expect($matches)->toBeInstanceOf(Generator::class)->and(iterator_to_array($matches))->toBe([]);
 })->group('Azukari.Authorization.CanSearch', 'Azukari.Search.SearchEligibility');

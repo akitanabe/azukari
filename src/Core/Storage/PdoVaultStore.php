@@ -16,6 +16,7 @@ use Throwable;
 abstract readonly class PdoVaultStore implements BatchVaultStore, BlindIndexStore, TokenAnchorStore
 {
     use PdoRecordLookup;
+    use PdoSearch;
     use PdoTokenAnchors;
 
     protected const int MAX_ENCRYPTION_ATTEMPTS = 16_777_216;

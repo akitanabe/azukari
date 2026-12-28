@@ -19,7 +19,7 @@ Azukari は、**機密情報**を業務データと分けて保管し、項目�
 
 ## SQLite で試す
 
-PHP 8.5 以上、OpenSSL、PDO、PDO SQLite、Composer が必要です。リポジトリを取得し、ルートディレクトリで次のコマンドを実行します。
+PHP 8.5 以上、mbstring、OpenSSL、PDO、PDO SQLite、Composer が必要です。リポジトリを取得し、ルートディレクトリで次のコマンドを実行します。
 
 ```sh
 composer install
@@ -41,6 +41,7 @@ use Azukari\Core\Authorization\{AccessContext, AccessDecision, AccessRequest, Op
 use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\Vault;
 
@@ -108,7 +109,11 @@ $schema = new Schema(
     masks: [
         'contract_no' => static fn(string $value): string => '****' . substr($value, -4),
     ],
-    blindIndexes: ['supplier'],
+    blindIndexes: [
+        SearchIndex::exact('supplier'),
+        SearchIndex::prefix('supplier', lengths: [1, 3]),
+        SearchIndex::suffix('supplier', lengths: [4]),
+    ],
 );
 
 $store = new SqliteVaultStore($pdo, $schema);
@@ -197,36 +202,59 @@ $anchors->revoke($manager, $anchor);
 
 ## VaultSearch で条件からレコードを探す
 
-`VaultSearch::searchExact()` は、ブラインドインデックスを設定した文字列項目を完全一致で検索し、参照が許可された一致結果を `ProtectedRecord` のリストで返します。
+[SearchIndex](src/Core/Record/SearchIndex.php) で、同じ項目に複数の検索方式を設定できます。マイグレーション 002 を適用し、発行側と検索側で同じ [Schema](src/Core/Record/Schema.php)、ストア設定、鍵、暗号化形式を使います。[BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) には検索専用の固定の32バイト鍵を用意します。`referenceKey` を指定しても、索引や検索権限は自動で付きません。
 
-参照キーに索引は自動で付きません。デモのように取引先名で検索するには、追加のマイグレーション 002 を適用します。すべての書き込み元で [Schema](src/Core/Record/Schema.php) のコンストラクターに `blindIndexes: ['supplier']` を指定し、[BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) から検索専用の同じ32バイト鍵を供給します。
+| デモの索引 | 検索例 | 候補の抽出に使う部分 |
+| --- | --- | --- |
+| `exact('supplier')` | `searchExact($billing, 'supplier', 'Example Ltd.')` | `Example Ltd.` 全体 |
+| `prefix('supplier', lengths: [1, 3])` | `searchPrefix($billing, 'supplier', 'Exam')` | 先頭3文字の `Exa` |
+| `suffix('supplier', lengths: [4])` | `searchSuffix($billing, 'supplier', 'e Ltd.')` | 末尾4文字の `Ltd.` |
 
-次のコードを SQLite のデモに追加すると、取引先名で検索して契約の状態を確認できます。契約番号が全開示で値がある場合だけ、業務 DB に問い合わせます。業務 DB 側でも利用者がその契約を参照できるか確認します。複数の `ProtectedRecord` が同じ参照キーの値を持てるため、一意性と参照整合性はアプリケーション側で管理します。
+同じ項目に同じ方式を複数回指定することはできません。前方・後方一致では、方式ごとに重複のない正の整数を1つ以上指定します。長さの単位は UTF-8 の Unicode コードポイントです。例えば `👍🏻` は2つと数えます。正規化、全角・半角や大小文字の変換は行いません。発行時は値の長さ以下のすべての指定長で索引を作り、検索時は検索文字列の長さ以下で最長の索引を使います。未設定の方式・項目、または前方・後方一致で空文字や最短索引長未満の入力を指定すると、反復開始時に `VaultException` が発生します。全件走査は行いません。
+
+### 検索結果を500件ずつ業務 DB と照合する
+
+3方式とも `Generator` で `ProtectedRecord` を1件ずつ返します。検索条件の検証・認可・DB への問い合わせは反復開始時に実行します。次のコードを SQLite のデモに追加すると、取引先名を前方一致で検索し、全開示で値のある契約番号を最大500件ずつ業務 DB に問い合わせます。契約の参照権限は業務 DB 側でも確認します。Vault は参照キーが未設定の結果も、同じ値を持つ複数の結果もそのまま返します。
 
 ```php
 $business = new PDO('sqlite::memory:');
 $business->exec('CREATE TABLE contracts (number TEXT PRIMARY KEY, owner TEXT, status TEXT)');
 $business->exec("INSERT INTO contracts VALUES ('CTR-2026-1234', 'billing', 'Active')");
-$find = $business->prepare('SELECT status FROM contracts WHERE number = ? AND owner = ?');
 
 $billing = new AccessContext('billing');
 $search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
-foreach ($search->searchExact($billing, 'supplier', 'Example Ltd.') as $record) {
+$showStatuses = static function (array $numbers) use ($business, $billing): void {
+    $slots = implode(', ', array_fill(0, count($numbers), '?'));
+    $find = $business->prepare("SELECT status FROM contracts WHERE owner = ? AND number IN ($slots)");
+    $find->execute([$billing->subjectId, ...$numbers]);
+    while (($status = $find->fetchColumn()) !== false) {
+        echo $status, PHP_EOL;  // Active
+    }
+};
+
+$numbers = [];
+foreach ($search->searchPrefix($billing, 'supplier', 'Exam') as $record) {
     $reference = $record->reference();
     if ($reference?->disclosure === Disclosure::Full && $reference->value !== null) {
-        $find->execute([$reference->value, $billing->subjectId]);
-        if (($status = $find->fetchColumn()) !== false) {
-            echo $status, PHP_EOL;  // Active
+        $numbers[] = $reference->value;
+        if (count($numbers) === 500) {
+            $showStatuses($numbers);
+            $numbers = [];
         }
     }
 }
+if ($numbers !== []) {
+    $showStatuses($numbers);
+}
 ```
 
-検索側には、発行側の `Vault` と同じ索引付きスキーマ、ストア設定、鍵、暗号化形式を指定します。[認可ポリシー](src/Core/Authorization/VaultAuthorizer.php) では、`Operation::Search` で検索対象の項目に `Disclosure::Full` を許可します。最初にスキーマ単位（レコード ID は `null`）、続いて候補ごとに確認します。`Operation::Resolve` では、候補を参照できるかと、各項目をどこまで開示するかを判定します。`VaultSearch` は両方の認可を通過した候補を復号し、検索値と完全に一致することを確認してから返します。
+### 反復中の認可・失効・例外
 
-PDO ストアは候補ごとの認可を始める前に、暗号化された候補をすべてメモリに読み込みます。メモリ使用量は候補の数とサイズに応じて増えます。進行中の検索は取得済みの候補で完了できます。同じ専用接続で後から始めた操作には、確定済みの失効・削除が反映されます。この接続で他の SQL カーソルを開いたままにしないでください。
+- 反復を開始すると、[認可ポリシー](src/Core/Authorization/VaultAuthorizer.php) で `Operation::Search` の対象項目が `Disclosure::Full` かをスキーマ単位（レコード ID は `null`）、続いて候補ごとに確認します。`Operation::Resolve` が参照可否と項目の開示範囲を決めます。候補単位の拒否はその1件だけを除外します。認可された候補を復号して検索文字列全体と照合し、一致した場合のみ開示処理を行います。`read()` と `reference()` は開示済みの値を再利用します。
+- PDO ストアは暗号化された候補を内部 ID 順に分割取得します。処理件数は利用側で決められ、`break` すれば残りの候補を復号しません。検索全体で同一時点の状態は保証しません。各取得時点で確定済みの個別トークンとアンカーの失効・消去を反映します。取得済みの候補は再確認しないため、その後に失効しても返る場合があります。専用接続で別のトランザクションや SQL カーソルを開いたままにしないでください。
+- 一致がなければ0件で終了します。スキーマ単位の検索拒否、DB・認可処理・復号・データ整合性の異常は `VaultException` で反復を終了します。返却済みのレコードは取得時の開示範囲を維持します。例外は `foreach` を含めて捕捉し、処理済みの業務データをロールバックするか、再試行するかを利用側で決めてください。
 
-同じ項目の同じ値には同じタグが付くため、DB から値の出現頻度が分かります。この点を考慮して索引を付ける項目を選んでください。タグは新規発行時に作られます。索引の追加や検索鍵の変更時には、既存データのタグを別途再構築する必要があります。自動での再構築には対応していません。
+同じ項目・方式で同じ文字列を索引化すると同じタグが付き、DB から出現頻度が分かります。特に短い先頭・末尾の索引は必要なものに絞ってください。索引は発行時に作ります。索引の追加、長さや検索鍵の変更は既存データに自動で反映されません。既存データを新しい索引で検索するには別途再構築が必要です。
 
 ## TypedVault と VaultDTO を業務モデルに組み込む
 
@@ -238,16 +266,19 @@ VaultDTO はドメインモデルの一部として保持したり、開示さ�
 
 取得したレコードとそれを保持するオブジェクトは、そのリクエストやジョブの中で使います。プロパティの読み出し時に復号が失敗すると、`VaultException` が発生することがあります。
 
-## ProtectedRecord への移行
+## ProtectedRecord と SearchIndex への移行
 
-**破壊的変更が2点あります。** `resolve()`、`resolveMany()`、`searchExact()` の戻り値に合わせて、インポートと型宣言を `ProtectedRecord` に変更してください。`Schema` には必須の第3引数 `referenceKey` が加わります。位置引数を使う場合は `masks` と `blindIndexes` の前に挿入します。
+**破壊的変更**として、`blindIndexes` には `SearchIndex` のリストを指定します。既存の完全一致タグは引き続き使えます。`searchExact()` は配列から `Generator` に変わりました。全件を配列で保持する必要がある場合は `iterator_to_array()` を使ってください。`resolveMany()` は従来どおり配列を返します。
+
+旧 `Record` から移行する場合は、`resolve()`、`resolveMany()`、`searchExact()` から取得する各レコードの型を `ProtectedRecord` に変更してください。`Schema` には必須の第3引数 `referenceKey` が加わります。位置引数を使う場合は `masks` と `blindIndexes` の前に挿入します。
 
 ```diff
 -use Azukari\Core\Record\Record;
 +use Azukari\Core\Record\ProtectedRecord;
++use Azukari\Core\Record\SearchIndex;
 
 -$schema = new Schema('member', ['phone' => false], blindIndexes: ['phone']);
-+$schema = new Schema('member', ['phone' => false], referenceKey: null, blindIndexes: ['phone']);
++$schema = new Schema('member', ['phone' => false], referenceKey: null, blindIndexes: [SearchIndex::exact('phone')]);
 ```
 
 既存の暗号化データに識別子がない場合は、[AddressVault](example/AddressVault.php) と同様に `referenceKey: null` を指定できます。すでに `member_id` などの必須項目がある場合は `referenceKey: 'member_id'` を指定できます。新たに指定した項目が旧データにない場合、全開示時の状態は `ValueState::Missing` です。DB 構造と暗号化形式は変わりません。Vault に保存するトークン情報は従来どおり HMAC のみです。

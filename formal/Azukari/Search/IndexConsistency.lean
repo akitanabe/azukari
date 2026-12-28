@@ -5,9 +5,10 @@ namespace Azukari.Search
 
 open Azukari.Record Azukari.Storage Azukari.Vault
 
-/-- One fresh identity in Vault::issue. The tag function fixes the schema and
-    index key. Assume deterministic tag generation on encodable records and a
-    faithful payload round trip. A rejected insert counts as a write failure. -/
+/-- One fresh identity in Vault::issue with exact indexes only. The tag
+    function fixes the schema and index key. Assume deterministic tag generation
+    on encodable records and a faithful payload round trip. A rejected insert
+    counts as a write failure. -/
 structure IndexWrite (ι : Type) where
   req : IssueInput ι
   schema : List UInt8

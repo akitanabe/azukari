@@ -74,13 +74,13 @@ it('rechecks table-qualified column names even for empty batches and searches wi
 
     expect(fn() => $this->vault->resolveMany($this->admin, []))
         ->toThrow(VaultException::class)
-        ->and(fn() => $search->searchExact($this->admin, 'city', '東京'))
+        ->and(fn() => $search->searchExact($this->admin, 'city', '東京')->rewind())
         ->toThrow(VaultException::class);
 
     $this->pdo->setAttribute(PDO::ATTR_FETCH_TABLE_NAMES, false);
     expect($this->vault->resolveMany($this->admin, []))
         ->toBe([])
-        ->and($search->searchExact($this->admin, 'city', '東京'))
+        ->and(iterator_to_array($search->searchExact($this->admin, 'city', '東京')))
         ->toBe([]);
 })->group('Azukari.Storage.ConnectionValidity', 'Azukari.Storage.ConnectionBoundary');
 

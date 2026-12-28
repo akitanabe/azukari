@@ -19,7 +19,7 @@ The library provides `Vault` and `VaultSearch` as general-purpose APIs. Your app
 
 ## Try it with SQLite
 
-From a checkout, use PHP 8.5 or later with OpenSSL, PDO, PDO SQLite and Composer. Run the following command in the repository root.
+From a checkout, use PHP 8.5 or later with mbstring, OpenSSL, PDO, PDO SQLite and Composer. Run the following command in the repository root.
 
 ```sh
 composer install
@@ -41,6 +41,7 @@ use Azukari\Core\Authorization\{AccessContext, AccessDecision, AccessRequest, Op
 use Azukari\Core\Cryptography\BlindIndexKeyProvider;
 use Azukari\Core\Record\Disclosure;
 use Azukari\Core\Record\Schema;
+use Azukari\Core\Record\SearchIndex;
 use Azukari\Core\Storage\SqliteVaultStore;
 use Azukari\Core\Vault;
 
@@ -108,7 +109,11 @@ $schema = new Schema(
     masks: [
         'contract_no' => static fn(string $value): string => '****' . substr($value, -4),
     ],
-    blindIndexes: ['supplier'],
+    blindIndexes: [
+        SearchIndex::exact('supplier'),
+        SearchIndex::prefix('supplier', lengths: [1, 3]),
+        SearchIndex::suffix('supplier', lengths: [4]),
+    ],
 );
 
 $store = new SqliteVaultStore($pdo, $schema);
@@ -197,36 +202,59 @@ Revocation leaves ciphertext, indexes and individual token states intact. Keep t
 
 ## Finding records through VaultSearch
 
-`VaultSearch::searchExact()` finds exact matches on a string field configured with a blind index and returns a list of authorized `ProtectedRecord` objects.
+Use [SearchIndex](src/Core/Record/SearchIndex.php) to configure one or more search modes per field. Apply migration 002 and use the same [Schema](src/Core/Record/Schema.php), store configuration, keys and payload format for issuance and search. Supply a separate, stable 32-byte key through [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php). A `referenceKey` grants no search permission and creates no automatic index.
 
-A reference key has no automatic index. To enable supplier search as in the demo, apply migration 002, add `blindIndexes: ['supplier']` to the [Schema](src/Core/Record/Schema.php) constructor on every writer, and supply a [BlindIndexKeyProvider](src/Core/Cryptography/BlindIndexKeyProvider.php) with a separate, stable 32-byte key.
+| Demo index | Example search | Indexed part used to find candidates |
+| --- | --- | --- |
+| `exact('supplier')` | `searchExact($billing, 'supplier', 'Example Ltd.')` | The full value `Example Ltd.` |
+| `prefix('supplier', lengths: [1, 3])` | `searchPrefix($billing, 'supplier', 'Exam')` | First three characters `Exa` |
+| `suffix('supplier', lengths: [4])` | `searchSuffix($billing, 'supplier', 'e Ltd.')` | Last four characters `Ltd.` |
 
-Append this block to the SQLite demo to look up a contract by supplier. The application uses the contract number only when it is fully disclosed and present. The business database checks ownership separately. Multiple protected records may share a reference, so the application manages uniqueness and referential integrity.
+Define each field and mode combination once. For each prefix or suffix index, specify one or more distinct positive lengths in Unicode code points. For example, `👍🏻` counts as two. UTF-8 input is matched without normalization, width conversion or case folding. Issuance indexes every configured length that fits the value. Search uses the longest one that fits the query. An unknown field, an unconfigured mode or an empty or too-short prefix or suffix raises `VaultException` when iteration starts. There is no full scan fallback.
+
+### Look up business records in batches of 500
+
+All three methods return a `Generator` that yields one `ProtectedRecord` at a time. Validation, authorization and database reads begin on iteration. Append this block to the SQLite demo to search by supplier prefix and look up fully disclosed, non-null contract numbers in batches of up to 500. The business database checks ownership separately. Vault returns each match even if its reference is absent or shared by other records.
 
 ```php
 $business = new PDO('sqlite::memory:');
 $business->exec('CREATE TABLE contracts (number TEXT PRIMARY KEY, owner TEXT, status TEXT)');
 $business->exec("INSERT INTO contracts VALUES ('CTR-2026-1234', 'billing', 'Active')");
-$find = $business->prepare('SELECT status FROM contracts WHERE number = ? AND owner = ?');
 
 $billing = new AccessContext('billing');
 $search = new \Azukari\Core\VaultSearch($store, $schema, $authorizer, $keys);
-foreach ($search->searchExact($billing, 'supplier', 'Example Ltd.') as $record) {
+$showStatuses = static function (array $numbers) use ($business, $billing): void {
+    $slots = implode(', ', array_fill(0, count($numbers), '?'));
+    $find = $business->prepare("SELECT status FROM contracts WHERE owner = ? AND number IN ($slots)");
+    $find->execute([$billing->subjectId, ...$numbers]);
+    while (($status = $find->fetchColumn()) !== false) {
+        echo $status, PHP_EOL;  // Active
+    }
+};
+
+$numbers = [];
+foreach ($search->searchPrefix($billing, 'supplier', 'Exam') as $record) {
     $reference = $record->reference();
     if ($reference?->disclosure === Disclosure::Full && $reference->value !== null) {
-        $find->execute([$reference->value, $billing->subjectId]);
-        if (($status = $find->fetchColumn()) !== false) {
-            echo $status, PHP_EOL;  // Active
+        $numbers[] = $reference->value;
+        if (count($numbers) === 500) {
+            $showStatuses($numbers);
+            $numbers = [];
         }
     }
 }
+if ($numbers !== []) {
+    $showStatuses($numbers);
+}
 ```
 
-Use the same indexed schema, store configuration, keys and payload format as the issuing `Vault`. The [authorizer](src/Core/Authorization/VaultAuthorizer.php) must grant `Operation::Search` with `Disclosure::Full` on the requested field, first for the schema (null record ID) and then for each candidate. `Operation::Resolve` separately controls access to each candidate and the disclosure of its fields. `VaultSearch` decrypts candidates that pass both checks and verifies the exact value before returning matches.
+### Authorization, revocation and errors during iteration
 
-The PDO stores buffer encrypted candidates before the first row-level check. Memory use grows with the candidate set. A search already in progress can finish with those rows. Later operations on the same dedicated connection see committed revocations and erasures. Keep unrelated SQL cursors off this connection.
+- Iteration starts by checking that the [authorizer](src/Core/Authorization/VaultAuthorizer.php) grants `Operation::Search` with `Disclosure::Full` on the field at schema level (null record ID). Each candidate needs the same grant and a separate `Operation::Resolve` decision for access and field disclosure. A row-level denial skips that candidate. Vault decrypts authorized candidates, checks the **entire query**, and applies disclosure only to matches. `read()` and `reference()` reuse the disclosed values.
+- PDO stores fetch encrypted candidates in batches ordered by internal ID. Choose your own processing batch size or `break` to avoid decrypting further candidates. Each fetch reflects committed token and anchor revocations and erasures at that time. There is no single snapshot across a search. Already fetched candidates can still be returned after revocation. Keep unrelated transactions and SQL cursors off the dedicated connection.
+- No matches means zero results. Schema-level denial, database errors, policy failures, decryption errors and integrity failures stop iteration with `VaultException`. Earlier records retain their original disclosure. Catch exceptions around the entire `foreach` and decide how to roll back or retry any business operations already performed.
 
-Equal values in the same indexed field produce equal tags, revealing their frequency to the database. Choose fields accordingly. Only newly issued records receive tags. Adding an index or changing the index key requires rebuilding tags for existing data. Azukari does not backfill them automatically.
+Identical indexed strings on the same field and mode produce equal tags, revealing their frequency to the database. Choose short prefixes and suffixes carefully. Only newly issued records receive tags. Adding indexes or changing lengths or the index key requires a separate rebuild for existing records. There is no automatic backfill.
 
 ## Using TypedVault and VaultDTO in your domain
 
@@ -238,16 +266,19 @@ You can use a VaultDTO as part of a domain model or map its disclosed fields to 
 
 Keep resolved records and their wrappers within the current request or job. A property read can throw `VaultException` if decryption fails.
 
-## Migrating to ProtectedRecord
+## Migrating to ProtectedRecord and SearchIndex
 
-Two **breaking changes** affect callers. Update imports and type hints for `resolve()`, `resolveMany()` and `searchExact()`. Add `referenceKey` as the required third `Schema` argument, before `masks` and `blindIndexes`.
+**Breaking changes** affect index definitions and search results. Pass a list of `SearchIndex` objects to `blindIndexes`. Existing exact tags remain valid. `searchExact()` now returns a `Generator`. Use `iterator_to_array()` if you need all results in memory. `resolveMany()` still returns an array.
+
+If upgrading from `Record`, use `ProtectedRecord` for records returned by `resolve()`, `resolveMany()` and `searchExact()`. Add `referenceKey` as the required third `Schema` argument, before `masks` and `blindIndexes`.
 
 ```diff
 -use Azukari\Core\Record\Record;
 +use Azukari\Core\Record\ProtectedRecord;
++use Azukari\Core\Record\SearchIndex;
 
 -$schema = new Schema('member', ['phone' => false], blindIndexes: ['phone']);
-+$schema = new Schema('member', ['phone' => false], referenceKey: null, blindIndexes: ['phone']);
++$schema = new Schema('member', ['phone' => false], referenceKey: null, blindIndexes: [SearchIndex::exact('phone')]);
 ```
 
 If existing payloads have no identifier, use `referenceKey: null` as in [AddressVault](example/AddressVault.php). If they already contain a required field such as `member_id`, set `referenceKey: 'member_id'`. Older payloads missing a newly designated field yield `ValueState::Missing` when fully disclosed. No database or payload format change is required. The Vault still stores only a token HMAC.
